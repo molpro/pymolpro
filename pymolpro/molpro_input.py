@@ -43,7 +43,6 @@ _hamiltonians = {
     'PP': {'text': 'Pseudopotential', 'basis_string': '-PP'},
     'DK': {'text': 'Douglas-Kroll-Hess', 'basis_string': '-DK'},
     'DK3': {'text': 'Douglas-Kroll-Hess 3', 'basis_string': '-DK3'},
-    'DK4': {'text': 'Douglas-Kroll-Hess 4', 'basis_string': '-DK4'},
     'X2C': {'text': 'Exact two-component (X2C)', 'basis_string': '-X2C'},
 }
 assert (set(_hamiltonians.keys()).issubset(set(schema['properties']['hamiltonian']['enum'])))
