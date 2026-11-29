@@ -43,8 +43,18 @@ _hamiltonians = {
     'PP': {'text': 'Pseudopotential', 'basis_string': '-PP'},
     'DK': {'text': 'Douglas-Kroll-Hess', 'basis_string': '-DK'},
     'DK3': {'text': 'Douglas-Kroll-Hess 3', 'basis_string': '-DK3'},
+    'DK4': {'text': 'Douglas-Kroll-Hess 4', 'basis_string': '-DK4'},
+    'X2C': {'text': 'Exact two-component (X2C)', 'basis_string': '-X2C'},
 }
 assert (set(_hamiltonians.keys()).issubset(set(schema['properties']['hamiltonian']['enum'])))
+
+
+def _dkho_to_hamiltonian(dkho) -> str:
+    """Convert a Molpro DKHO value to a hamiltonian name; 101 selects X2C"""
+    dkho = str(dkho).strip()
+    if dkho == '101':
+        return 'X2C'
+    return 'DK' if dkho in ('1', '2') else 'DK' + dkho
 
 
 def hamiltonians() -> dict[str, dict[str, str]]:
@@ -522,7 +532,7 @@ class InputSpecification(UserDict):
                         self['symmetry'] = symmetry_command
                         break
             elif re.match('^dkho *=.*', command, re.IGNORECASE):
-                self['hamiltonian'] = re.sub('^dkho *= *', 'DK', command, flags=re.IGNORECASE).replace('DK1', 'DK')
+                self['hamiltonian'] = _dkho_to_hamiltonian(re.sub('^dkho *= *', '', command, flags=re.IGNORECASE))
             elif line.lower() in properties.values():
                 if 'properties' not in self: self['properties'] = []
                 self['properties'] += [k for k, v in properties.items() if line.lower() == v]
@@ -753,8 +763,11 @@ class InputSpecification(UserDict):
             if 'basis' in self:
                 _input += self._input_from_basis(self['basis'])
 
-        if 'hamiltonian' in self and self['hamiltonian'][:2] == 'DK':
-            _input += 'dkho=' + (self['hamiltonian'][2] if len(self['hamiltonian']) > 2 else '1') + '\n'
+        if 'hamiltonian' in self and (self['hamiltonian'][:2] == 'DK' or self['hamiltonian'] == 'X2C'):
+            if self['hamiltonian'] == 'X2C':
+                _input += 'dkho=101\n'
+            else:
+                _input += 'dkho=' + (self['hamiltonian'][2:] if len(self['hamiltonian']) > 2 else '2') + '\n'
 
         if 'charge' in self:
             _input += 'charge=' + str(self['charge']) + '\n'
@@ -959,8 +972,7 @@ class InputSpecification(UserDict):
             if k and 'basis' in self and 'default' in self['basis'] and k['basis_string'] in \
                     self['basis']['default']: result = v
         if 'variables' in self and 'dkho' in self['variables']:
-            result = 'DK' + str(self['variables']['dkho']) if str(
-                self['variables']['dkho']) != '1' else 'DK'
+            result = _dkho_to_hamiltonian(self['variables']['dkho'])
         return result
 
     _last_density_functional = 'LDA'
