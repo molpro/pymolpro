@@ -360,3 +360,33 @@ def test_charge():
     assert(canonicalise(specification.molpro_input()) == canonicalise(input.replace('charge=1', 'charge=0')))
     del specification['charge']
     assert(canonicalise(specification.molpro_input()) == canonicalise(input.replace('charge=1;', '')))
+
+
+@pytest.mark.parametrize('hamiltonian,dkho,basis_suffix', [
+    ('DK', '2', 'DK'),
+    ('DK3', '3', 'DK3'),
+    ('X2C', '101', 'X2C'),
+])
+def test_all_electron_relativistic_hamiltonian(methods, hamiltonian, dkho, basis_suffix):
+    assert hamiltonian in molpro_input.hamiltonians()
+    # hamiltonian inferred from the basis name, and dkho written on output
+    from_basis = InputSpecification('geometry={He};basis=cc-pVTZ-' + basis_suffix + ';rhf')
+    assert from_basis['hamiltonian'] == hamiltonian
+    assert 'dkho=' + dkho + '\n' in from_basis.molpro_input()
+    # hamiltonian inferred from an explicit dkho, and round-trips through the generated input
+    from_dkho = InputSpecification('geometry={He};basis=cc-pVTZ-' + basis_suffix + ';dkho=' + dkho + ';rhf')
+    assert from_dkho['hamiltonian'] == hamiltonian
+    regenerated = InputSpecification(from_dkho.molpro_input())
+    assert regenerated['hamiltonian'] == hamiltonian
+    assert 'dkho=' + dkho + '\n' in regenerated.molpro_input()
+    # setting the hamiltonian directly
+    direct = InputSpecification('geometry={He};basis=cc-pVTZ-' + basis_suffix + ';rhf')
+    direct['hamiltonian'] = hamiltonian
+    assert 'dkho=' + dkho + '\n' in direct.molpro_input()
+    jsonschema.validate(instance=json.loads(json.dumps(dict(direct))), schema=molpro_input.schema)
+
+
+def test_legacy_dkho_1_is_dk(methods):
+    specification = InputSpecification('geometry={He};basis=cc-pVTZ-DK;dkho=1;rhf')
+    assert specification['hamiltonian'] == 'DK'
+    assert 'dkho=2\n' in specification.molpro_input()
