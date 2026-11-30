@@ -390,3 +390,26 @@ def test_legacy_dkho_1_is_dk(methods):
     specification = InputSpecification('geometry={He};basis=cc-pVTZ-DK;dkho=1;rhf')
     assert specification['hamiltonian'] == 'DK'
     assert 'dkho=2\n' in specification.molpro_input()
+
+
+_job_step_input = 'geometry={he}\nbasis=cc-pvdz\n\nproc ansatz\n{df-rhf}\n{df-ccsd}\nendproc\n\nansatz\n\n{optg,savexyz=o.xyz,proc=ansatz}\n'
+
+
+@pytest.mark.parametrize('index,expected', [
+    (1, '{df-ccsd,gradient=1e-5}'),
+    (2, '{optg,savexyz=o.xyz,gradient=1e-5,proc=ansatz}'),
+])
+def test_set_job_step(index, expected):
+    spec = InputSpecification(_job_step_input)
+    step = spec.job_steps[index]
+    step.options = step.options + ['gradient=1e-5']
+    spec.set_job_step(step, index)
+    assert expected in spec.molpro_input()
+    assert 'gradient=1e-5' in spec.job_steps[index].options
+    assert all('gradient' not in o for i, s in enumerate(spec.job_steps) if i != index for o in s.options)
+
+
+def test_set_job_step_out_of_range():
+    spec = InputSpecification(_job_step_input)
+    with pytest.raises(IndexError):
+        spec.set_job_step(spec.job_steps[0], 3)

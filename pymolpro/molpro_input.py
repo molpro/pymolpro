@@ -344,17 +344,29 @@ class InputSpecification(UserDict):
         return job_steps
 
     def set_job_step(self, job_step: JobStep, index: int):
-        if index < len(self['method']):
-            self['method'][index] = job_step.dump(braces=False)
+        r"""
+        Replace one of the job steps, as numbered by :py:attr:`job_steps`.
+
+        The steps are the method steps first, followed by the commands belonging to the job type.
+
+        :param job_step: The new step.
+        :param index: The position of the step to replace, in the sequence given by :py:attr:`job_steps`.
+        """
+        defaulted = self.with_defaults
+        methods = defaulted['method']
+        methods = [methods] if isinstance(methods, str) else list(methods)
+        if index < 0 or index >= len(self.job_steps):
+            raise IndexError('job step index ' + str(index) + ' out of range')
+        if index < len(methods):
+            methods[index] = job_step.dump(braces=False)
+            self['method'] = methods
         else:
-            if 'job_type_commands' not in self:
-                self['job_type_commands'] = []
-            for k in range(len(self['job_type_commands']), index):
-                self['job_type_commands'].append(_default_job_type_commands[self['job_type']][k])
-            if index < len(self['job_type_commands']):
-                self['job_type_commands'][index] = job_step.dump(braces=False)
-            else:
-                self['job_type_commands'].append(job_step.dump(braces=False))
+            job_type = defaulted['job_type']
+            commands = list(defaulted['job_type_commands'][job_type])
+            commands[index - len(methods)] = job_step.dump(braces=False)
+            if not isinstance(self.get('job_type_commands'), dict):
+                self['job_type_commands'] = {}
+            self['job_type_commands'][job_type] = commands
 
     def __init__(self, input: str = None, allowed_methods=None, debug: bool = False,
                  specification: dict = None, directory: str = None):
