@@ -986,6 +986,25 @@ class InputSpecification(UserDict):
             result = _dkho_to_hamiltonian(self['variables']['dkho'])
         return result
 
+    @property
+    def basis_hamiltonian_conflicts(self) -> list[tuple[str, str]]:
+        """Orbital basis sets that are inconsistent with a scalar-relativistic (DK, DK3 or X2C) hamiltonian.
+
+        Such a hamiltonian requires that every all-electron atom uses a basis set designed for it. Pseudopotential
+        (-PP) sets are accepted, since the core is then treated by the ECP.
+
+        :return: list of (element range or 'default', basis set) pairs that conflict; empty if there is no conflict
+         or the hamiltonian is not relativistic.
+        """
+        hamiltonian = self.get('hamiltonian', self.basis_hamiltonian)
+        if hamiltonian not in ('DK', 'DK3', 'X2C') or 'basis' not in self:
+            return []
+        bases = {'default': self['basis'].get('default', '')}
+        bases.update(self['basis'].get('elements', {}))
+        suffix = _hamiltonians[hamiltonian]['basis_string'].lower()
+        pp_suffix = _hamiltonians['PP']['basis_string'].lower()
+        return [(k, v) for k, v in bases.items() if v and not v.lower().endswith((suffix, pp_suffix))]
+
     _last_density_functional = 'LDA'
 
     @property

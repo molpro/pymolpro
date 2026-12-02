@@ -421,3 +421,20 @@ def test_epilogue_after_single_point_method():
     assert spec['epilogue'] == ['put,xml,,noskipvirt']
     assert equivalent(text, spec)
     assert spec.molpro_input().endswith('put,xml,,noskipvirt\n')
+
+
+def test_basis_hamiltonian_conflicts(methods):
+    def spec(basis, hamiltonian=None):
+        result = InputSpecification('geometry={Ga,Cl};basis=' + basis + ';rhf')
+        if hamiltonian: result['hamiltonian'] = hamiltonian
+        return result
+
+    assert spec('cc-pVTZ-DK').basis_hamiltonian_conflicts == []
+    assert spec('cc-pVTZ').basis_hamiltonian_conflicts == []
+    # DK3 must not be mistaken for DK, whose name is a prefix of it
+    assert spec('cc-pVTZ-DK3').basis_hamiltonian_conflicts == []
+    assert spec('cc-pVTZ-DK', 'DK3').basis_hamiltonian_conflicts == [('default', 'cc-pVTZ-DK')]
+    assert spec('cc-pVTZ', 'X2C').basis_hamiltonian_conflicts == [('default', 'cc-pVTZ')]
+    mixed = spec('cc-pVTZ-X2C')
+    mixed['basis']['elements'] = {'Ga': 'cc-pVTZ', 'Cl': 'cc-pVTZ-X2C', 'Br': 'cc-pVTZ-PP'}
+    assert mixed.basis_hamiltonian_conflicts == [('Ga', 'cc-pVTZ')]
