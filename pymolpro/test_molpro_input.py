@@ -413,3 +413,11 @@ def test_set_job_step_out_of_range():
     spec = InputSpecification(_job_step_input)
     with pytest.raises(IndexError):
         spec.set_job_step(spec.job_steps[0], 3)
+
+
+def test_epilogue_after_single_point_method():
+    text = 'geometry={he}\nbasis=cc-pvdz\nhf\nput,xml,,noskipvirt\n'
+    spec = InputSpecification(text)
+    assert spec['epilogue'] == ['put,xml,,noskipvirt']
+    assert equivalent(text, spec)
+    assert spec.molpro_input().endswith('put,xml,,noskipvirt\n')

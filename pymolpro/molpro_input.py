@@ -690,7 +690,7 @@ class InputSpecification(UserDict):
                 self['method'].append(step.dump().replace('{', '').replace('}', ''))
                 methods_started = True
                 # print('self[method]', self['method'])
-            elif not methods_still_possible and line:
+            elif (not methods_still_possible or methods_started) and line:
                 if 'epilogue' not in self:
                     self['epilogue'] = []
                 self['epilogue'].append(line.replace('}', '').lower())
