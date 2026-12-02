@@ -6,14 +6,14 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pymolpro package &mdash; pymolpro 1.21.19 documentation</title>
+  <title>pymolpro package &mdash; pymolpro 1.21.20 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
 
   
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=a92f1a5f"></script>
+      <script src="_static/documentation_options.js?v=8394dd85"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
@@ -2024,6 +2024,20 @@ contains the value of a specified attribute, or if the attribute is omitted, the
 <dt class="sig sig-object py" id="pymolpro.molpro_input.InputSpecification.basis_hamiltonian">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">basis_hamiltonian</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></span><a class="headerlink" href="#pymolpro.molpro_input.InputSpecification.basis_hamiltonian" title="Link to this definition"></a></dt>
 <dd><p>The hamiltonian for which the orbital basis set is designed</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="pymolpro.molpro_input.InputSpecification.basis_hamiltonian_conflicts">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">basis_hamiltonian_conflicts</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span><a class="headerlink" href="#pymolpro.molpro_input.InputSpecification.basis_hamiltonian_conflicts" title="Link to this definition"></a></dt>
+<dd><p>Orbital basis sets that are inconsistent with a scalar-relativistic (DK, DK3 or X2C) hamiltonian.</p>
+<p>Such a hamiltonian requires that every all-electron atom uses a basis set designed for it. Pseudopotential
+(-PP) sets are accepted, since the core is then treated by the ECP.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>list of (element range or ‘default’, basis set) pairs that conflict; empty if there is no conflict
+or the hamiltonian is not relativistic.</p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py property">
