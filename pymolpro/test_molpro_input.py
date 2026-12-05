@@ -438,3 +438,102 @@ def test_basis_hamiltonian_conflicts(methods):
     mixed = spec('cc-pVTZ-X2C')
     mixed['basis']['elements'] = {'Ga': 'cc-pVTZ', 'Cl': 'cc-pVTZ-X2C', 'Br': 'cc-pVTZ-PP'}
     assert mixed.basis_hamiltonian_conflicts == [('Ga', 'cc-pVTZ')]
+
+
+def test_states(methods):
+    methods.append('MULTI')
+    text = 'geometry={n;n,n,1.4}\nbasis=vdz\n{hf}\n{multi\nocc,3,1,1\nwf,14,1,0\nstate,3\nweight,1,1,0.5\nwf,14,4,2}\n'
+    spec = InputSpecification(text)
+    assert spec['method'] == ['hf', 'multi\nocc,3,1,1']
+    assert spec['states'] == [{'symmetry': 1, 'spin': 0, 'number': 3, 'weight': [1.0, 1.0, 0.5]},
+                              {'symmetry': 4, 'spin': 2}]
+    spec.validate()
+    assert 'wf,14,1,0\nstate,3\nweight,1,1,0.5\nwf,14,4,2}' in spec.molpro_input()
+    # states given as a single item, and charge for an individual state
+    spec = InputSpecification(specification={'geometry': 'n\nn,n,1.4', 'method': ['hf', 'multi'],
+                                             'states': {'charge': 1, 'spin': 1}})
+    spec.validate()
+    assert '{multi\nwf,13,1,1}' in spec.molpro_input()
+
+
+def test_wf_from_spin_and_charge(methods):
+    spec = InputSpecification(specification={'geometry': 'He', 'method': ['hf', 'casscf'], 'spin': 2, 'charge': 1})
+    assert '{casscf\nwf,1,1,2}' in spec.molpro_input()
+    spec = InputSpecification(specification={'geometry': 'He', 'method': ['hf', 'casscf']})
+    assert 'wf' not in spec.molpro_input()
+
+
+def test_complicated_wf_left_alone(methods):
+    text = 'geometry={he}\n{hf}\n{casscf\nwf,2,1,0\nweight,all,3}\n'
+    spec = InputSpecification(text)
+    assert 'states' not in spec
+    assert 'weight,all,3' in spec.molpro_input()
+
+
+def test_simple_state_becomes_spin_and_charge(methods):
+    base = 'geometry={n;n,n,1.4}\n{hf}\n{casscf\nocc,3,1,1\n%s}\n'
+    spec = InputSpecification(base % 'wf,14,1,0')  # all defaults
+    assert 'states' not in spec and 'spin' not in spec and 'charge' not in spec
+    spec = InputSpecification(base % 'wf,14,1,2\nstate,1')  # triplet N2
+    assert 'states' not in spec and spec['spin'] == 2 and 'charge' not in spec
+    spec = InputSpecification(base % 'wf,13,1,1')  # N2+
+    assert 'states' not in spec and spec['charge'] == 1 and 'spin' not in spec
+    for complicated in ['wf,14,2,0', 'wf,14,1,0\nstate,2', 'wf,14,1,0\nwf,14,1,2']:
+        assert 'states' in InputSpecification(base % complicated)
+
+
+def test_eom_ccsd(methods):
+    spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['hf', 'eom-ccsd'],
+                                             'states': [{'number': 3}, {'number': 2, 'symmetry': 3}]})
+    spec.validate()
+    text = spec.molpro_input()
+    assert '{ccsd\neom,-4.1,-2.3}' in text  # the ground state counts in symmetry 1 only
+    assert InputSpecification(text)['states'] == spec['states']
+    assert InputSpecification(text)['method'] == ['hf', 'eom-ccsd']
+    assert InputSpecification(text).molpro_input() == text
+    spec['states'] = {'number': 1, 'symmetry': 2}
+    assert '{ccsd\neom,-1.2}' in spec.molpro_input()
+
+
+def test_eom_ccsd_unrepresentable_left_alone(methods):
+    for eom in ['eom,-3.1,2.2', 'eom,-3.1,trans=1', 'eom,2.1']:
+        spec = InputSpecification('geometry={he}\n{hf}\n{ccsd\n' + eom + '}\n')
+        assert 'states' not in spec and spec['method'][-1] == 'ccsd\n' + eom
+
+
+def test_eom_ccsd_invalid_states(methods):
+    for states in [None, {'spin': 2}, {'charge': 1}, {'weight': [1]}]:
+        spec = InputSpecification(specification={'geometry': 'He', 'method': ['hf', 'eom-ccsd']})
+        if states is not None: spec['states'] = states
+        with pytest.raises(ValueError):
+            spec.molpro_input()
+
+
+def test_tddft(methods):
+    methods.append('TDDFT')
+    spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['ks,b3lyp', 'tddft,diagnost=1'],
+                                             'states': [{'number': 2}, {'number': 6, 'symmetry': 3},
+                                                        {'number': 1, 'spin': 2, 'symmetry': 2}]})
+    spec.validate()
+    text = spec.molpro_input()
+    # one tddft step for each spin
+    assert '{tddft,states=[-2.1,-6.3],diagnost=1}\n{tddft,states=[-1.2],diagnost=1,triplet=1}' in text
+    reread = InputSpecification(text)
+    assert reread['states'] == [{'number': 2}, {'number': 6, 'symmetry': 3},
+                                {'number': 1, 'symmetry': 2, 'spin': 2}]
+    assert reread['method'] == ['ks,b3lyp', 'tddft,diagnost=1']
+    assert reread.molpro_input() == text
+
+
+def test_tddft_unrepresentable_left_alone(methods):
+    methods.append('TDDFT')
+    for step in ['tddft,states=[2.1]', 'tddft,states=[-2.1],states=[-1.2]', 'tddft']:
+        spec = InputSpecification('geometry={he}\n{ks,b3lyp}\n{' + step + '}\n')
+        assert 'states' not in spec and spec['method'][-1] == step
+
+
+def test_tddft_invalid_states(methods):
+    for state in [{'spin': 1}, {'charge': 1}, {'weight': [1]}]:
+        spec = InputSpecification(specification={'geometry': 'He', 'method': ['ks,b3lyp', 'tddft'], 'states': state})
+        with pytest.raises(ValueError):
+            spec.molpro_input()
