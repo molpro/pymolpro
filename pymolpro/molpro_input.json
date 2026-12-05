@@ -5,6 +5,20 @@
   "description": "Structured input for Molpro that covers the case of a single ansatz, with a given basis set at a given geometry. All fields are optional, with reasonable defaults, although at least geometry, method and basis will normally be specified",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "state": {
+      "type": "object",
+      "description": "Specification of an electronic state group",
+      "properties": {
+        "charge": {"type": "integer", "description": "Overall electrical charge"},
+        "spin": {"type": "integer", "description": "Spin multiplicity minus 1, ie twice the spin quantum number"},
+        "symmetry": {"type": "integer", "description": "Irreducible representation number"},
+        "number": {"type": "integer", "minimum": 1, "description": "Number of states of this symmetry (the STATE directive)"},
+        "weight": {"type": "array", "items": {"type": "number"}, "description": "Weights of the states of this symmetry in the state average (the WEIGHT directive), in simple list form"}
+      },
+      "additionalProperties": false
+    }
+  },
   "properties": {
     "geometry": {
       "description": "The geometry, in any form that Molpro will accept. If the value is the name of a readable file, that file will be the source of the geometry specification; otherwise, the value will be interpreted directly, with or without enclosing {}.",
@@ -133,6 +147,13 @@
       "type": "integer",
       "description": "Overall electrical charge",
       "default" : 0
+    },
+    "states": {
+      "description": "Electronic states to be calculated. Either a single state or an array of states.",
+      "oneOf": [
+        {"$ref": "#/$defs/state"},
+        {"type": "array", "items": {"$ref": "#/$defs/state"}}
+      ]
     },
     "properties": {
       "type": "array",
