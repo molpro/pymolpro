@@ -146,6 +146,10 @@ def supported_methods():
         if _procedures_registry[keyfound]['class'] == 'PROG':
             _supported_methods.append(_procedures_registry[keyfound]['name'])
 
+    # TODO temporary: the pseudo-method eom-ccsd is not (yet) in the procedures registry
+    if 'eom-ccsd' not in [m.lower() for m in _supported_methods]:
+        _supported_methods.append('EOM-CCSD')
+
     return _supported_methods
 
 
@@ -1253,20 +1257,17 @@ class InputSpecification(UserDict):
         if isinstance(states, dict):
             states = [states]
         reference_spin = self.open_shell_electrons
-        by_spin = {reference_spin: [], reference_spin + 2: []}
+        by_spin = {}
         for state in states:
-            if 'charge' in state or 'weight' in state or state.get('spin', reference_spin) not in by_spin:
-                raise ValueError('tddft supports only singlet and triplet states, without charge or weight')
             excitations = self._excitations(state)
             if excitations > 0:
-                by_spin[state.get('spin', reference_spin)].append(
+                by_spin.setdefault(state.get('spin', reference_spin), []).append(
                     '-' + str(excitations) + '.' + str(state.get('symmetry', 1)))
-        steps = []
-        for spin, entries in by_spin.items():
-            if entries:
-                steps.append(','.join(['tddft', 'states=[' + ','.join(entries) + ']'] + options
-                                      + (['triplet=1'] if spin == reference_spin + 2 else [])))
-        return steps
+        if not by_spin:
+            return [step]
+        return [','.join(['tddft', 'states=[' + ','.join(entries) + ']'] + options
+                         + (['triplet=1'] if spin == reference_spin + 2 else []))
+                for spin, entries in sorted(by_spin.items())]
 
     def _excitations(self, state: dict) -> int:
         r"""
@@ -1294,20 +1295,18 @@ class InputSpecification(UserDict):
         if isinstance(states, dict):
             states = [states]
         reference_spin = self.open_shell_electrons
-        by_spin = {reference_spin: [], reference_spin + 2: []}
+        by_spin = {}
         for state in states:
-            if 'charge' in state or 'weight' in state or state.get('spin', reference_spin) not in by_spin:
-                raise ValueError('cc2 supports only singlet and triplet states, without charge or weight')
             excitations = self._excitations(state)
             if excitations > 0:
-                by_spin[state.get('spin', reference_spin)].append(
+                by_spin.setdefault(state.get('spin', reference_spin), []).append(
                     str(excitations) + '.' + str(state.get('symmetry', 1)))
-        if not any(by_spin.values()):
-            raise ValueError('cc2 requires at least one excited state')
+        if not by_spin:
+            return [step]
         command = JobStep(step).command.strip()
         return [','.join([command, 'states=[' + ','.join(entries) + ']'] + options
                          + (['triplet'] if spin == reference_spin + 2 else []))
-                for spin, entries in by_spin.items() if entries]
+                for spin, entries in sorted(by_spin.items())]
 
     def _eom_ccsd_step(self, step: str, bare: bool = False) -> str:
         r"""
@@ -1319,21 +1318,14 @@ class InputSpecification(UserDict):
         states = self.get('states')
         if isinstance(states, dict):
             states = [states]
-        if not states:
-            raise ValueError('eom-ccsd requires states to be specified')
         entries = []
-        for state in states:
-            if 'charge' in state or 'weight' in state or state.get('spin', self.open_shell_electrons) != self.open_shell_electrons:
-                raise ValueError('eom-ccsd supports only singlet states, without charge or weight')
-            symmetry = state.get('symmetry', 1)
-            number = state.get('number', 1)
+        for state in states or []:
             if self._excitations(state) > 0:
-                entries.append('-' + str(number) + '.' + str(symmetry))
-        if not entries:
-            raise ValueError('eom-ccsd requires at least one excited state')
+                entries.append('-' + str(state.get('number', 1)) + '.' + str(state.get('symmetry', 1)))
         js = JobStep(step)
         js.command = 'ccsd'
-        js.directives = [d for d in js.directives if d.strip()] + ['eom' if bare else 'eom,' + ','.join(entries)]
+        js.directives = [d for d in js.directives if d.strip()] + [
+            'eom' if bare or not entries else 'eom,' + ','.join(entries)]
         return js.dump(braces=False)
 
     def _absorb_simple_state(self, states: list[dict]) -> bool:
@@ -1542,18 +1534,15 @@ class InputSpecification(UserDict):
         symmetry = [1]
         spin = [reference_spin]
         for state in states:
-            if 'charge' in state or 'weight' in state:
-                raise ValueError(kind + ' does not support states with charge or weight')
             symmetry += [state.get('symmetry', 1)] * self._excitations(state)
             spin += [state.get('spin', reference_spin)] * self._excitations(state)
         if len(symmetry) < 2:
-            raise ValueError(kind + ' requires at least one excited state')
+            return {}  # no excited states requested, so Molpro uses its defaults
         if kind == 'eom':
+            result = {'symmetry': '[' + numbers(symmetry) + ']'}
             if any(m != reference_spin for m in spin):
-                raise ValueError('eom-ccsd supports only singlet states')
-            return {'symmetry': '[' + numbers(symmetry) + ']'}
-        if any(m not in [reference_spin, reference_spin + 2] for m in spin):
-            raise ValueError(kind + ' supports only singlet and triplet states')
+                result['spin'] = '[' + numbers(spin) + ']'
+            return result
         if len(set(spin[1:])) > 1:
             return None  # singlets and triplets need separate steps
         return {'symmetry': '[' + numbers(symmetry) + ']', 'spin': '[' + numbers(spin) + ']'}

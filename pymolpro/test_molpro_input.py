@@ -518,9 +518,8 @@ def test_eom_ccsd(methods):
     # two states means the ground state and one excitation
     spec['states'] = [{'number': 2}]
     assert 'set,symmetry=[1,1]\n' in spec.molpro_input()
-    spec['states'] = [{'number': 1}]  # the ground state only
-    with pytest.raises(ValueError):
-        spec.molpro_input()
+    spec['states'] = [{'number': 1}]  # the ground state only: nothing is specified, and Molpro uses its defaults
+    assert spec.molpro_input().endswith('{hf}\n{ccsd\neom}\n')
 
 
 def test_eom_ccsd_program_specific(methods):
@@ -544,12 +543,14 @@ def test_eom_ccsd_unrepresentable_left_alone(methods):
         assert 'states' not in spec and spec['method'][-1] == 'ccsd\n' + eom
 
 
-def test_eom_ccsd_invalid_states(methods):
-    for states in [None, {'number': 1}, {'spin': 2}, {'charge': 1}, {'weight': [1]}]:
+def test_eom_ccsd_incomplete_states(methods):
+    # no attempt is made to second-guess Molpro: missing or unusable states are simply not written
+    for states in [None, {'number': 1}, {'charge': 1}, {'weight': [1]}]:
         spec = InputSpecification(specification={'geometry': 'He', 'method': ['hf', 'eom-ccsd']})
         if states is not None: spec['states'] = states
-        with pytest.raises(ValueError):
-            spec.molpro_input()
+        assert spec.molpro_input().endswith('{hf}\n{ccsd\neom}\n')
+    spec['states'] = {'number': 2, 'spin': 2}  # passed on for Molpro to complain about
+    assert 'set,spin=[0,2,2]' in spec.molpro_input()
 
 
 def test_tddft(methods):
@@ -618,8 +619,7 @@ def test_cc2_variables(methods):
     assert reread['states'] == spec['states'] and reread['method'] == ['hf', 'cc2']
     assert reread.molpro_input() == InputSpecification(specification=dict(reread)).molpro_input()
     spec['states'] = {'number': 1}  # the ground state only
-    with pytest.raises(ValueError):
-        spec.molpro_input()
+    assert 'cc2' in spec.molpro_input() and 'states=' not in spec.molpro_input() and 'set,' not in spec.molpro_input()
 
 
 def test_tddft_unrepresentable_left_alone(methods):
@@ -629,11 +629,13 @@ def test_tddft_unrepresentable_left_alone(methods):
         assert 'states' not in spec and spec['method'][-1] == step
 
 
-def test_tddft_invalid_states(methods):
-    for state in [{'spin': 1}, {'charge': 1}, {'weight': [1]}]:
+def test_tddft_incomplete_states(methods):
+    # charge and weight are ignored, and an unusual spin is passed on for Molpro to complain about
+    for state in [{'charge': 1}, {'weight': [1]}, {'number': 1}]:
         spec = InputSpecification(specification={'geometry': 'He', 'method': ['ks,b3lyp', 'tddft'], 'states': state})
-        with pytest.raises(ValueError):
-            spec.molpro_input()
+        assert spec.molpro_input().endswith('{ks,b3lyp}\n{tddft}\n')
+    spec['states'] = {'number': 2, 'spin': 1}
+    assert 'set,spin=[0,1,1]' in spec.molpro_input()
 
 
 def test_simple_state_without_states_method():
