@@ -448,19 +448,39 @@ def test_states(methods):
     assert spec['states'] == [{'symmetry': 1, 'spin': 0, 'number': 3, 'weight': [1.0, 1.0, 0.5]},
                               {'symmetry': 4, 'spin': 2}]
     spec.validate()
-    assert 'wf,14,1,0\nstate,3\nweight,1,1,0.5\nwf,14,4,2}' in spec.molpro_input()
-    # states given as a single item, and charge for an individual state
+    # states are written with variables
+    written = spec.molpro_input()
+    assert 'set,spin=[0,2]\nset,symmetry=[1,4]\nset,state=[3,1]\nset,weight=[1,1,0.5,1]\n' in written
+    assert '{multi\nocc,3,1,1}' in written
+    assert InputSpecification(written)['states'] == spec['states']
+    assert InputSpecification(written).molpro_input() == written
+    # states that differ in charge need the program-specific wf directive
     spec = InputSpecification(specification={'geometry': 'n\nn,n,1.4', 'method': ['hf', 'multi'],
-                                             'states': {'charge': 1, 'spin': 1}})
+                                             'states': [{'charge': 1, 'spin': 1}, {'symmetry': 2}]})
     spec.validate()
-    assert '{multi\nwf,13,1,1}' in spec.molpro_input()
+    assert '{multi\nwf,13,1,1\nwf,14,2,0}' in spec.molpro_input()
+    assert InputSpecification(spec.molpro_input())['states'] == [{'charge': 1, 'symmetry': 1, 'spin': 1},
+                                                                 {'symmetry': 2, 'spin': 0}]
 
 
-def test_wf_from_spin_and_charge(methods):
+def test_spin_and_charge_variables_for_mcscf(methods):
+    # no wf directive is needed
     spec = InputSpecification(specification={'geometry': 'He', 'method': ['hf', 'casscf'], 'spin': 2, 'charge': 1})
-    assert '{casscf\nwf,1,1,2}' in spec.molpro_input()
-    spec = InputSpecification(specification={'geometry': 'He', 'method': ['hf', 'casscf']})
-    assert 'wf' not in spec.molpro_input()
+    assert spec.molpro_input() == 'geometry={He}\ncharge=1\nspin=2\n{hf}\n{casscf}\n'
+
+
+def test_states_from_variables(methods):
+    methods.append('MULTI')
+    spec = InputSpecification('geometry={n;n,n,1.4}\nset,symmetry=[1,4]\nset,spin=[0,2]\nset,state=[3,1]\n'
+                              '{hf}\n{multi;occ,3,1,1}\n')
+    assert spec['states'] == [{'symmetry': 1, 'number': 3, 'spin': 0}, {'symmetry': 4, 'spin': 2}]
+    assert 'variables' not in spec
+    # a simple case does not need states
+    spec = InputSpecification('geometry={n;n,n,1.4}\nset,symmetry=[1]\nset,spin=[2]\n{hf}\n{multi;occ,3,1,1}\n')
+    assert 'states' not in spec and spec['spin'] == 2 and 'variables' not in spec
+    # explicit directives take priority, and variables are then irrelevant
+    spec = InputSpecification('geometry={n;n,n,1.4}\nset,symmetry=[1,4]\n{hf}\n{multi;wf,14,2,0}\n')
+    assert spec['states'] == [{'symmetry': 2, 'spin': 0}] and 'variables' not in spec
 
 
 def test_complicated_wf_left_alone(methods):
@@ -487,12 +507,29 @@ def test_eom_ccsd(methods):
                                              'states': [{'number': 3}, {'number': 2, 'symmetry': 3}]})
     spec.validate()
     text = spec.molpro_input()
-    assert '{ccsd\neom,-4.1,-2.3}' in text  # the ground state counts in symmetry 1 only
-    assert InputSpecification(text)['states'] == spec['states']
-    assert InputSpecification(text)['method'] == ['hf', 'eom-ccsd']
-    assert InputSpecification(text).molpro_input() == text
+    # the reference state counts as one state of symmetry 1
+    assert 'set,symmetry=[1,1,1,1,3,3]\n{hf}\n{ccsd\neom}\n' in text
+    reread = InputSpecification(text)
+    assert reread['states'] == spec['states'] and reread['method'] == ['hf', 'eom-ccsd']
+    assert 'variables' not in reread
+    assert reread.molpro_input() == text
     spec['states'] = {'number': 1, 'symmetry': 2}
-    assert '{ccsd\neom,-1.2}' in spec.molpro_input()
+    assert 'set,symmetry=[1,2]\n' in spec.molpro_input()
+
+
+def test_eom_ccsd_program_specific(methods):
+    methods.append('MULTI')
+    # program-specific directives are still recognised
+    text = 'geometry={n;n,n,1.4}\n{hf}\n{ccsd\neom,-4.1,-2.3}\n'
+    spec = InputSpecification(text)
+    assert spec['method'] == ['hf', 'eom-ccsd']
+    assert spec['states'] == [{'number': 3}, {'number': 2, 'symmetry': 3}]
+    # and written if the states cannot be given with variables, here because another step also uses them
+    spec['method'] = ['hf', 'eom-ccsd', 'multi']
+    assert '{ccsd\neom,-4.1,-2.3}' in spec.molpro_input()
+    spec['method'] = ['hf', 'eom-ccsd']
+    spec['states'] = {'number': 1, 'symmetry': 2}
+    assert 'set,symmetry=[1,2]\n' in spec.molpro_input()
 
 
 def test_eom_ccsd_unrepresentable_left_alone(methods):
@@ -511,18 +548,36 @@ def test_eom_ccsd_invalid_states(methods):
 
 def test_tddft(methods):
     methods.append('TDDFT')
+    # singlets and triplets together cannot use variables, so need two steps with program-specific options
     spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['ks,b3lyp', 'tddft,diagnost=1'],
                                              'states': [{'number': 2}, {'number': 6, 'symmetry': 3},
                                                         {'number': 1, 'spin': 2, 'symmetry': 2}]})
     spec.validate()
     text = spec.molpro_input()
-    # one tddft step for each spin
     assert '{tddft,states=[-2.1,-6.3],diagnost=1}\n{tddft,states=[-1.2],diagnost=1,triplet=1}' in text
     reread = InputSpecification(text)
     assert reread['states'] == [{'number': 2}, {'number': 6, 'symmetry': 3},
                                 {'number': 1, 'symmetry': 2, 'spin': 2}]
     assert reread['method'] == ['ks,b3lyp', 'tddft,diagnost=1']
     assert reread.molpro_input() == text
+
+
+def test_tddft_variables(methods):
+    methods.append('TDDFT')
+    spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['ks,b3lyp', 'tddft,diagnost=1'],
+                                             'states': [{'number': 2}, {'number': 1, 'symmetry': 3}]})
+    text = spec.molpro_input()
+    assert 'set,spin=[0,0,0,0]\nset,symmetry=[1,1,1,3]\n{ks,b3lyp}\n{tddft,diagnost=1}\n' in text
+    reread = InputSpecification(text)
+    assert reread['states'] == spec['states'] and 'variables' not in reread and 'spin' not in reread
+    assert reread.molpro_input() == text
+    spec['states'] = [{'number': 1, 'spin': 2}, {'number': 1, 'symmetry': 2, 'spin': 2}]  # triplets
+    text = spec.molpro_input()
+    assert 'set,spin=[0,2,2]\nset,symmetry=[1,1,2]\n' in text and 'triplet' not in text
+    assert InputSpecification(text)['states'] == spec['states']
+    # explicit options take priority over variables
+    reread = InputSpecification('geometry={F;H,F,0.92}\nset,symmetry=[1,2]\n{ks,lda}\n{tddft,states=[-2.1]}\n')
+    assert reread['states'] == [{'number': 2}] and 'variables' not in reread
 
 
 def test_tddft_unrepresentable_left_alone(methods):

@@ -632,7 +632,7 @@ class InputSpecification(UserDict):
             elif re.match('(set,)?[a-z][a-z0-9_]* *=.*$', line, flags=re.IGNORECASE):
                 line = re.sub(' *!.*$', '', re.sub('set *,', '', line, flags=re.IGNORECASE)).strip()
                 while (
-                        newline := re.sub(r'(\[[0-9!]+),', r'\1!',
+                        newline := re.sub(r'(\[[-0-9.!]+),', r'\1!',
                                           line)) != line: line = newline  # protect eg occ=[3,1,1]
                 fields = _split_comma(line)
                 for field in fields:
@@ -641,9 +641,12 @@ class InputSpecification(UserDict):
                     # print('field, key=', key, 'value=', value)
                     if key == 'charge':
                         self['charge'] = int(value)
-                    elif key == 'spin':
+                    elif key == 'spin' and not value.strip().startswith('['):
                         self['spin'] = int(value)
+                        variables.pop('spin', None)
                     else:
+                        if key == 'spin':
+                            self.pop('spin', None)  # an array of spins, one for each state, supersedes
                         variables[key] = value.replace('!', ',')  # unprotect
             elif command in _parameter_commands.values():
                 spec_field = [k for k, v in _parameter_commands.items() if v == command][0]
@@ -735,9 +738,9 @@ class InputSpecification(UserDict):
         # if 'method' not in self and 'precursor_methods' in self:
         #     parse_method(self, self['precursor_methods'][-1])
         #     self['precursor_methods'].pop()
+        self._extract_states(variables)
         if variables:
             self['variables'] = variables
-        self._extract_states()
         if 'hamiltonian' not in self:
             self['hamiltonian'] = self.basis_hamiltonian
         # self.regularise_procedure_references()
@@ -818,9 +821,15 @@ class InputSpecification(UserDict):
         if 'charge' in self:
             _input += 'charge=' + str(self['charge']) + '\n'
 
-        if 'spin' in self:
+        state_variables = self._states_plan() or {}
+        if 'spin' in state_variables:
+            _input += 'set,spin=' + state_variables['spin'] + '\n'
+        elif 'spin' in self:
             # print('spin=' + self['spin'])
             _input += 'spin=' + str(self['spin']) + '\n'
+        for key in ['symmetry', 'state', 'weight']:
+            if key in state_variables:
+                _input += 'set,' + key + '=' + state_variables[key] + '\n'
 
         if 'variables' in self:
             for k, v in self['variables'].items():
@@ -886,33 +895,170 @@ class InputSpecification(UserDict):
                 _input += self['epilogue'] + '\n'
         return _input.rstrip('\n') + '\n'
 
-    def _extract_states(self):
+    def _extract_states(self, variables: dict):
         r"""
-        Move the wf, state and weight directives of the first multiconfigurational (multi, casscf, mcscf)
-        method step into the 'states' field. If the directives cannot be represented faithfully, they are left in place.
+        Move the specification of the states of the first multiconfigurational (multi, casscf, mcscf),
+        eom-ccsd or tddft method step into the 'states' field. The states can have been specified either with the
+        system variables symmetry, state, weight and spin, or with program-specific options and directives.
+        Whatever has been used is removed from the variables, or from the method.
+        If the program-specific options and directives cannot be represented faithfully, they are left in place,
+        and so are the variables.
         """
         methods = self.get('method')
         if not isinstance(methods, list):
             return
         for index, method in enumerate(methods):
-            if _tddft_command(method):
-                if self._extract_tddft_states(index):
-                    return
-                continue
-            if JobStep(method).command.strip().lower() == 'ccsd':
-                if self._extract_eom_states(index):
-                    return
-                continue
-            if not _multiconfigurational_command(method):
-                continue
             step = JobStep(method)
-            extracted = self._states_from_directives(step.directives)
-            if extracted is not None and extracted[1]:
-                step.directives, states = extracted
-                if not self._absorb_simple_state(states):
-                    self['states'] = states
-                methods[index] = step.dump(braces=False)
-            return  # only the first such step carries the states
+            command = step.command.strip().lower()
+            if _tddft_command(method):
+                if any(re.match(' *states *=', option, re.IGNORECASE) for option in step.options):
+                    done = self._extract_tddft_states(index)
+                    if done: self._discard_state_variables(variables)
+                else:
+                    done = self._extract_tddft_states_from_variables(index, variables)
+                if done:
+                    return
+            elif command == 'ccsd':
+                eom = [d for d in step.directives if re.match(' *eom *(,|$)', d, re.IGNORECASE)]
+                if len(eom) == 1 and re.fullmatch(' *eom *(!.*)?', eom[0], re.IGNORECASE):
+                    done = self._extract_eom_states_from_variables(index, variables)
+                else:
+                    done = self._extract_eom_states(index)
+                    if done: self._discard_state_variables(variables)
+                if done:
+                    return
+            elif _multiconfigurational_command(method):
+                if any(re.match(' *(wf|state|weight) *(,|$)', d, re.IGNORECASE) for d in step.directives):
+                    extracted = self._states_from_directives(step.directives)
+                    if extracted is not None and extracted[1]:
+                        step.directives, states = extracted
+                        if not self._absorb_simple_state(states):
+                            self['states'] = states
+                        methods[index] = step.dump(braces=False)
+                        self._discard_state_variables(variables)
+                else:
+                    states = self._states_from_variables(variables, 'multi')
+                    if states:
+                        if not self._absorb_simple_state(states):
+                            self['states'] = states
+                return  # only the first such step carries the states
+
+    @staticmethod
+    def _discard_state_variables(variables: dict):
+        r"""Remove the variables that would specify states, for when explicit options or directives take priority."""
+        for key in list(variables):
+            if key.lower() in ['symmetry', 'state', 'weight'] or (
+                    key.lower() == 'spin' and variables[key].strip().startswith('[')):
+                del variables[key]
+
+    def _states_from_variables(self, variables: dict, kind: str) -> list[dict] | None:
+        r"""
+        Interpret the system variables that specify states, removing them from variables if successful.
+
+        For kind 'multi' (MCSCF), symmetry=[s1,s2,...] gives the symmetry of each set of states, state=[n1,n2,...]
+        the number of states of each, weight=[...] the weights of all of them in turn, and spin=[m1,m2,...]
+        the spin of each set.
+
+        For kind 'eom' and 'tddft', symmetry=[s0,s1,...] is the symmetry of the reference state, followed by
+        the symmetries of the excited states; a repeated symmetry requests more states of that symmetry.
+        The reference state is assumed to be totally symmetric. spin=[m0,m1,...] is the spin of the reference state,
+        followed by that of the excited states, which must either all be m0, or all m0+2 for triplet states.
+
+        :return: The states, or None if the variables are absent or cannot be interpreted.
+        """
+        def find(name):
+            return next((k for k in variables if k.lower() == name), None)
+
+        def as_list(key, cast):
+            if key is None:
+                return None
+            try:
+                return [cast(x) for x in variables[key].strip().strip('[]').split(',') if x.strip()]
+            except ValueError:
+                return None
+
+        symmetry_key, spin_key = find('symmetry'), find('spin')
+        symmetries = as_list(symmetry_key, int)
+        spins = as_list(spin_key, int)
+        if not symmetries or (spin_key is not None and spins is None):
+            return None
+        consumed = [symmetry_key]
+        if spin_key is not None:
+            consumed.append(spin_key)
+        if kind == 'multi':
+            numbers = [1] * len(symmetries)
+            if find('state') is not None:
+                given = as_list(find('state'), int)
+                if given is None: return None
+                numbers[:len(given)] = given[:len(symmetries)]
+                consumed.append(find('state'))
+            weights = None
+            if find('weight') is not None:
+                weights = as_list(find('weight'), float)
+                if weights is None or len(weights) != sum(numbers): return None
+                consumed.append(find('weight'))
+            states = []
+            for i, symmetry in enumerate(symmetries):
+                state = {'symmetry': symmetry}
+                if numbers[i] != 1:
+                    state['number'] = numbers[i]
+                if weights is not None and any(w != 1.0 for w in weights[sum(numbers[:i]):sum(numbers[:i + 1])]):
+                    state['weight'] = weights[sum(numbers[:i]):sum(numbers[:i + 1])]
+                if spins:
+                    state['spin'] = spins[i] if i < len(spins) else spins[0]
+                states.append(state)
+        else:
+            if len(symmetries) < 2 or symmetries[0] != 1:
+                return None
+            triplet = False
+            if spins and len(spins) >= 2:
+                if all(m == spins[0] + 2 for m in spins[1:]):
+                    triplet = True
+                elif any(m != spins[0] for m in spins[1:]):
+                    return None
+            if triplet and kind == 'eom':
+                return None
+            counts = {}
+            for symmetry in symmetries:
+                counts[symmetry] = counts.get(symmetry, 0) + 1
+            counts[1] -= 1  # the reference state
+            states = []
+            for symmetry in sorted(counts):
+                if counts[symmetry] > 0:
+                    state = {'number': counts[symmetry]}
+                    if symmetry != 1: state['symmetry'] = symmetry
+                    if triplet: state['spin'] = spins[0] + 2
+                    states.append(state)
+            if not states:
+                return None
+            if spins and spins[0] != self.open_shell_electrons:
+                self['spin'] = spins[0]
+        for key in consumed:
+            del variables[key]
+        return states
+
+    def _extract_tddft_states_from_variables(self, index: int, variables: dict) -> bool:
+        r"""If tddft step number index has no explicit states or triplet option, take the states from the variables."""
+        options, entries, triplet = self._split_tddft_options(self['method'][index])
+        if triplet is not None:
+            return False
+        states = self._states_from_variables(variables, 'tddft')
+        if not states:
+            return False
+        self['states'] = states
+        return True
+
+    def _extract_eom_states_from_variables(self, index: int, variables: dict) -> bool:
+        r"""If method step number index is a ccsd with a bare eom directive, take the states from the variables."""
+        states = self._states_from_variables(variables, 'eom')
+        if not states:
+            return False
+        step = JobStep(self['method'][index])
+        step.command = _eom_ccsd_method
+        step.directives = [d for d in step.directives if not re.match(' *eom *(,|$)', d, re.IGNORECASE)]
+        self['method'][index] = step.dump(braces=False)
+        self['states'] = states
+        return True
 
     def _extract_eom_states(self, index: int) -> bool:
         r"""
@@ -1006,7 +1152,7 @@ class InputSpecification(UserDict):
                 if match.group(2) != '1':
                     state['symmetry'] = int(match.group(2))
                 if triplet:
-                    state['spin'] = 2
+                    state['spin'] = self.open_shell_electrons + 2
                 new_states.append(state)
             first_options = options
             states += new_states
@@ -1033,22 +1179,26 @@ class InputSpecification(UserDict):
             return [step]
         if isinstance(states, dict):
             states = [states]
-        by_spin = {0: [], 2: []}
+        reference_spin = self.open_shell_electrons
+        by_spin = {reference_spin: [], reference_spin + 2: []}
         for state in states:
-            if 'charge' in state or 'weight' in state or state.get('spin', 0) not in by_spin:
+            if 'charge' in state or 'weight' in state or state.get('spin', reference_spin) not in by_spin:
                 raise ValueError('tddft supports only singlet and triplet states, without charge or weight')
-            by_spin[state.get('spin', 0)].append(
+            by_spin[state.get('spin', reference_spin)].append(
                 '-' + str(state.get('number', 1)) + '.' + str(state.get('symmetry', 1)))
         steps = []
         for spin, entries in by_spin.items():
             if entries:
                 steps.append(','.join(['tddft', 'states=[' + ','.join(entries) + ']'] + options
-                                      + (['triplet=1'] if spin == 2 else [])))
+                                      + (['triplet=1'] if spin == reference_spin + 2 else [])))
         return steps
 
-    def _eom_ccsd_step(self, step: str) -> str:
+    def _eom_ccsd_step(self, step: str, bare: bool = False) -> str:
         r"""
-        Convert the pseudo-method eom-ccsd to a ccsd step with the eom directive derived from the 'states' field.
+        Convert the pseudo-method eom-ccsd to a ccsd step with an eom directive.
+
+        :param bare: If true, the states are specified through system variables, and the eom directive has no
+            arguments. Otherwise it is derived from the 'states' field.
         """
         states = self.get('states')
         if isinstance(states, dict):
@@ -1057,14 +1207,14 @@ class InputSpecification(UserDict):
             raise ValueError('eom-ccsd requires states to be specified')
         entries = []
         for state in states:
-            if 'charge' in state or 'weight' in state or state.get('spin', 0) != 0:
+            if 'charge' in state or 'weight' in state or state.get('spin', self.open_shell_electrons) != self.open_shell_electrons:
                 raise ValueError('eom-ccsd supports only singlet states, without charge or weight')
             symmetry = state.get('symmetry', 1)
             number = state.get('number', 1)
             entries.append('-' + str(number + (1 if symmetry == 1 else 0)) + '.' + str(symmetry))
         js = JobStep(step)
         js.command = 'ccsd'
-        js.directives = [d for d in js.directives if d.strip()] + ['eom,' + ','.join(entries)]
+        js.directives = [d for d in js.directives if d.strip()] + ['eom' if bare else 'eom,' + ','.join(entries)]
         return js.dump(braces=False)
 
     def _absorb_simple_state(self, states: list[dict]) -> bool:
@@ -1151,16 +1301,15 @@ class InputSpecification(UserDict):
     def _wf_directives(self, step: str) -> list[str]:
         r"""
         The wf, state and weight directives to be appended to a multiconfigurational method step,
-        constructed from the 'states' field, or failing that from 'charge' and 'spin'.
+        constructed from the 'states' field. This is used only when the states cannot be specified through
+        system variables, for example because they differ in charge.
         """
         if any(re.match(' *wf *,', d, re.IGNORECASE) for d in JobStep(step).directives):
             return []
         states = self.get('states')
-        if states is None:
-            if 'charge' not in self and 'spin' not in self:
-                return []
-            states = [{}]
-        elif isinstance(states, dict):
+        if not states:
+            return []  # spin and charge are specified through variables
+        if isinstance(states, dict):
             states = [states]
         nuclear_charge = self._nuclear_charge()
         directives = []
@@ -1196,19 +1345,90 @@ class InputSpecification(UserDict):
         _input += '\n'
         return _input
 
+    def _states_plan(self) -> dict | None:
+        r"""
+        How the 'states' field is to be written.
+
+        :return: A dictionary of the system variables (symmetry, spin, state, weight) that specify the states,
+            as strings, or None if they are to be written as program-specific options and directives. The latter is
+            necessary if the states cannot be specified with variables, or if the method has more than one
+            kind of step that uses states.
+        """
+        states = self.get('states')
+        if isinstance(states, dict):
+            states = [states]
+        if not states:
+            return None
+        kinds = set()
+        defaulted = self.with_defaults
+        for key in ['geometry_method', 'method']:
+            steps = defaulted.get(key, [])
+            for step in [steps] if isinstance(steps, str) else steps:
+                if _multiconfigurational_command(step):
+                    kinds.add('multi')
+                elif _eom_ccsd_command(step):
+                    kinds.add('eom')
+                elif _tddft_command(step) and self._split_tddft_options(step)[1] is None:
+                    kinds.add('tddft')
+        if len(kinds) != 1:
+            return None
+        kind = kinds.pop()
+        reference_spin = self.open_shell_electrons
+
+        def numbers(list_):
+            return ','.join(str(i) for i in list_)
+
+        if kind == 'multi':
+            if any('charge' in state for state in states):
+                return None
+            variables = {'symmetry': [], 'spin': [], 'state': [], 'weight': []}
+            for state in states:
+                number = state.get('number', 1)
+                variables['symmetry'].append(state.get('symmetry', 1))
+                variables['spin'].append(state.get('spin', reference_spin))
+                variables['state'].append(number)
+                weight = state.get('weight', [1.0] * number)
+                if len(weight) != number:
+                    return None
+                variables['weight'] += weight
+            if all(n == 1 for n in variables['state']):
+                del variables['state']
+            if 'weight' in variables and all('weight' not in state for state in states):
+                del variables['weight']
+            return {k: '[' + ','.join(f'{x:g}' if k == 'weight' else str(x) for x in v) + ']'
+                    for k, v in variables.items()}
+        symmetry = [1]
+        spin = [reference_spin]
+        for state in states:
+            if 'charge' in state or 'weight' in state:
+                raise ValueError(kind + ' does not support states with charge or weight')
+            symmetry += [state.get('symmetry', 1)] * state.get('number', 1)
+            spin += [state.get('spin', reference_spin)] * state.get('number', 1)
+        if kind == 'eom':
+            if any(m != reference_spin for m in spin):
+                raise ValueError('eom-ccsd supports only singlet states')
+            return {'symmetry': '[' + numbers(symmetry) + ']'}
+        if any(m not in [reference_spin, reference_spin + 2] for m in spin):
+            raise ValueError('tddft supports only singlet and triplet states')
+        if len(set(spin[1:])) > 1:
+            return None  # singlets and triplets need separate steps
+        return {'symmetry': '[' + numbers(symmetry) + ']', 'spin': '[' + numbers(spin) + ']'}
+
     def _input_from_method(self, method) -> str:
         _input = ''
         if type(method) is str:
             method = [method]
         multiconfigurational_done = False
-        method = [expanded for step in method for expanded in self._tddft_steps(step)]
+        by_variables = self._states_plan() is not None
+        if not by_variables:
+            method = [expanded for step in method for expanded in self._tddft_steps(step)]
         for step in method:
             _input += '{'
             if 'density_fitting' in self and self['density_fitting'] and step.lower()[:4] != 'pno-' and \
                     step.lower()[:4] != 'ldf-':
                 _input += 'df-'
-            _input += self._eom_ccsd_step(step) if _eom_ccsd_command(step) else step
-            if not multiconfigurational_done and _multiconfigurational_command(step):
+            _input += self._eom_ccsd_step(step, by_variables) if _eom_ccsd_command(step) else step
+            if not by_variables and not multiconfigurational_done and _multiconfigurational_command(step):
                 multiconfigurational_done = True
                 _input += ''.join('\n' + directive for directive in self._wf_directives(step))
             if False:  # TODO don't lose this logic
