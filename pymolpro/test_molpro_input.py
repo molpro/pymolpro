@@ -610,7 +610,14 @@ def test_cc2_variables(methods):
     # explicit options take priority over variables
     reread = InputSpecification('geometry={he}\nset,symmetry=[1,2]\n{hf}\n{df-cc2,states=[-2.1]}\n')
     assert 'states' not in reread
-    spec['states'] = [{'number': 2}, {'number': 1, 'spin': 2}]
+    # singlets and triplets together need two steps with program-specific options
+    spec['states'] = [{'number': 3}, {'number': 1, 'symmetry': 3}, {'number': 2, 'spin': 2}]
+    text = spec.molpro_input()
+    assert '{df-cc2,states=[2.1,1.3]}\n{df-cc2,states=[2.1],triplet}\n' in text and 'set,' not in text
+    reread = InputSpecification(text)
+    assert reread['states'] == spec['states'] and reread['method'] == ['hf', 'cc2']
+    assert reread.molpro_input() == InputSpecification(specification=dict(reread)).molpro_input()
+    spec['states'] = {'number': 1}  # the ground state only
     with pytest.raises(ValueError):
         spec.molpro_input()
 

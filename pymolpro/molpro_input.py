@@ -966,7 +966,12 @@ class InputSpecification(UserDict):
                 if done:
                     return
             elif command in ['cc2', 'df-cc2']:
-                if not any(re.match(' *(states|triplet) *(=|,|$)', option, re.IGNORECASE) for option in step.options):
+                if any(re.match(' *states *=', option, re.IGNORECASE) for option in step.options):
+                    done = self._extract_tddft_states(index, cc2=True)
+                    if done: self._discard_state_variables(variables)
+                    if done:
+                        return
+                elif not any(re.match(' *triplet *(=|,|$)', option, re.IGNORECASE) for option in step.options):
                     if self._extract_cc2_states_from_variables(variables):
                         return
             elif command == 'ccsd':
@@ -1182,11 +1187,13 @@ class InputSpecification(UserDict):
                 return [], None, None  # more than one
             elif re.fullmatch(r' *triplet *= *[01] *', option, re.IGNORECASE):
                 triplet = int(option.split('=')[1])
+            elif re.fullmatch(r' *triplet *', option, re.IGNORECASE):
+                triplet = 1
             elif option.strip():
                 options.append(option.strip())
         return options, entries, triplet
 
-    def _extract_tddft_states(self, index: int) -> bool:
+    def _extract_tddft_states(self, index: int, cc2: bool = False) -> bool:
         r"""
         If method step number index is a tddft with a simple states option, move the requested states to the
         'states' field. The step immediately following, if it is a tddft with the same other options, is treated
@@ -1201,15 +1208,16 @@ class InputSpecification(UserDict):
         states = []
         first_options = None
         count = 0
-        while index + count < len(methods) and _tddft_command(methods[index + count]):
+        command_test = _cc2_command if cc2 else _tddft_command
+        while index + count < len(methods) and command_test(methods[index + count]):
             options, entries, triplet = self._split_tddft_options(methods[index + count])
             if not entries or (count > 0 and options != first_options):
                 break
             new_states = []
             for entry in entries:
-                match = re.fullmatch(r'-([0-9]+)\.([0-9]+)', entry)
+                match = re.fullmatch(r'([0-9]+)\.([0-9]+)' if cc2 else r'-([0-9]+)\.([0-9]+)', entry)
                 if match is None or int(match.group(1)) < 1:
-                    return False if count == 0 else self._finish_tddft(index, count, first_options, states)
+                    return False if count == 0 else self._finish_tddft(index, count, first_options, states, cc2)
                 state = {'number': int(match.group(1))}
                 if match.group(2) != '1':
                     state['symmetry'] = int(match.group(2))
@@ -1221,12 +1229,13 @@ class InputSpecification(UserDict):
             first_options = options
             states += new_states
             count += 1
-        return self._finish_tddft(index, count, first_options, states)
+        return self._finish_tddft(index, count, first_options, states, cc2)
 
-    def _finish_tddft(self, index, count, options, states) -> bool:
+    def _finish_tddft(self, index, count, options, states, cc2: bool = False) -> bool:
         if count == 0:
             return False
-        self['method'][index:index + count] = ['tddft' + (',' + ','.join(options) if options else '')]
+        command = JobStep(self['method'][index]).command.strip() if cc2 else 'tddft'
+        self['method'][index:index + count] = [command + (',' + ','.join(options) if options else '')]
         self['states'] = states
         return True
 
@@ -1268,6 +1277,37 @@ class InputSpecification(UserDict):
         if state.get('symmetry', 1) == 1 and state.get('spin', self.open_shell_electrons) == self.open_shell_electrons:
             number -= 1
         return number
+
+    def _cc2_steps(self, step: str) -> list[str]:
+        r"""
+        Expand a cc2 or df-cc2 step without a states option into one step for each spin present in the 'states'
+        field, with program-specific states and triplet options. Any other step is returned as it is.
+        """
+        states = self.get('states')
+        if not _cc2_command(step) or not states:
+            return [step]
+        if not (step.strip().lower().startswith('df-') or self.get('density_fitting')):
+            return [step]
+        options, entries, triplet = self._split_tddft_options(step)
+        if entries is not None or triplet is not None:
+            return [step]
+        if isinstance(states, dict):
+            states = [states]
+        reference_spin = self.open_shell_electrons
+        by_spin = {reference_spin: [], reference_spin + 2: []}
+        for state in states:
+            if 'charge' in state or 'weight' in state or state.get('spin', reference_spin) not in by_spin:
+                raise ValueError('cc2 supports only singlet and triplet states, without charge or weight')
+            excitations = self._excitations(state)
+            if excitations > 0:
+                by_spin[state.get('spin', reference_spin)].append(
+                    str(excitations) + '.' + str(state.get('symmetry', 1)))
+        if not any(by_spin.values()):
+            raise ValueError('cc2 requires at least one excited state')
+        command = JobStep(step).command.strip()
+        return [','.join([command, 'states=[' + ','.join(entries) + ']'] + options
+                         + (['triplet'] if spin == reference_spin + 2 else []))
+                for spin, entries in by_spin.items() if entries]
 
     def _eom_ccsd_step(self, step: str, bare: bool = False) -> str:
         r"""
@@ -1435,7 +1475,8 @@ class InputSpecification(UserDict):
                     kinds.add('multi')
                 elif _eom_ccsd_command(step):
                     kinds.add('eom')
-                elif _cc2_command(step) and (step.strip().lower().startswith('df-') or self.get('density_fitting')):
+                elif _cc2_command(step) and (step.strip().lower().startswith('df-') or self.get('density_fitting')) \
+                        and self._split_tddft_options(step)[1] is None:
                     kinds.add('cc2')
                 elif _tddft_command(step) and self._split_tddft_options(step)[1] is None:
                     kinds.add('tddft')
@@ -1514,8 +1555,6 @@ class InputSpecification(UserDict):
         if any(m not in [reference_spin, reference_spin + 2] for m in spin):
             raise ValueError(kind + ' supports only singlet and triplet states')
         if len(set(spin[1:])) > 1:
-            if kind == 'cc2':
-                raise ValueError('cc2 singlet and triplet states need separate steps')
             return None  # singlets and triplets need separate steps
         return {'symmetry': '[' + numbers(symmetry) + ']', 'spin': '[' + numbers(spin) + ']'}
 
@@ -1527,7 +1566,8 @@ class InputSpecification(UserDict):
         multiconfigurational_done = False
         by_variables = self._states_plan() is not None
         if not by_variables:
-            method = [expanded for step in method for expanded in self._tddft_steps(step)]
+            method = [expanded for step in method for tddft_step in self._tddft_steps(step)
+                      for expanded in self._cc2_steps(tddft_step)]
         for step in method:
             _input += '{'
             if 'density_fitting' in self and self['density_fitting'] and step.lower()[:4] != 'pno-' and \
