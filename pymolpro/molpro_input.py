@@ -234,6 +234,45 @@ def _tddft_command(step: str) -> bool:
     return re.split(r'[,;\n]', step.strip().lstrip('{'))[0].strip().lower() == 'tddft'
 
 
+_orbital_commands = ['hf', 'rhf', 'uhf', 'ks', 'rks', 'uks', 'avas']
+
+
+def _expand_tddft(steps: list[str]) -> list[str]:
+    r"""
+    Expand the pseudo-methods tddft and utddft into the Kohn-Sham step that computes the reference, followed by tddft:
+    'tddft,pw91' gives 'ks,pw91', 'tddft', and 'utddft,pw91' gives 'uks,pw91', 'tddft'.
+    The functional is the first option that is not of the form key=value; any other options stay with the tddft step.
+    Without a functional, 'ks' or 'uks' is still written, with none specified, unless an orbital method (hf, ks, ...)
+    has already appeared in steps, in which case a plain tddft step uses it. A utddft step always has its own uks.
+    Any other step is returned unchanged.
+    """
+    result = []
+    for step in steps:
+        js = JobStep(step)
+        command = js.command.strip().lower()
+        if command not in ['tddft', 'utddft']:
+            result.append(step)
+            continue
+        options = list(js.options)
+        functional = None
+        for index, option in enumerate(options):
+            if option.strip() and not re.search(r'[=\[]', option) and not option.strip()[0].isdigit():
+                functional = options.pop(index).strip()
+                break
+        has_orbitals = any(re.sub(r'^(df-|ldf-|pno-)', '', JobStep(s).command.strip().lower()) in _orbital_commands
+                           for s in result)
+        if functional is None and command == 'tddft' and has_orbitals:
+            result.append(step)
+            continue
+        reference = JobStep('uks' if command == 'utddft' else 'ks')
+        if functional is not None:
+            reference.options = [functional]
+        js.command = 'tddft'
+        js.options = options
+        result += [reference.dump(braces=False), js.dump(braces=False)]
+    return result
+
+
 def _split_quote_protected_string(string, delimiter):
     result = ['']
     quoted = False
@@ -362,6 +401,9 @@ class InputSpecification(UserDict):
         if not methods:
             self['method'] = self.with_defaults['method']
             return
+        methods = _expand_tddft(methods)
+        if methods != self['method']:
+            self['method'] = methods
         if methods[0].lower().split(',')[0] not in ['hf', 'rhf', 'uhf', 'ks', 'rks', 'uks', 'avas']:
             self['method'] = ['hf' if methods[0].lower()[0] != 'u' else 'uhf'] + methods
 
@@ -823,15 +865,15 @@ class InputSpecification(UserDict):
             else:
                 _input += 'dkho=' + (self['hamiltonian'][2:] if len(self['hamiltonian']) > 2 else '2') + '\n'
 
-        if 'charge' in self:
-            _input += 'charge=' + str(self['charge']) + '\n'
+        simple_state = self._simple_state_charge_spin()
+        if 'charge' in simple_state or 'charge' in self:
+            _input += 'set,charge=' + str(simple_state.get('charge', self.get('charge'))) + '\n'
 
         state_variables = self._states_plan() or {}
         if 'spin' in state_variables:
             _input += 'set,spin=' + state_variables['spin'] + '\n'
-        elif 'spin' in self:
-            # print('spin=' + self['spin'])
-            _input += 'spin=' + str(self['spin']) + '\n'
+        elif 'spin' in simple_state or 'spin' in self:
+            _input += 'set,spin=' + str(simple_state.get('spin', self.get('spin'))) + '\n'
         for key in ['symmetry', 'state', 'weight']:
             if key in state_variables:
                 _input += 'set,' + key + '=' + state_variables[key] + '\n'
@@ -970,7 +1012,8 @@ class InputSpecification(UserDict):
 
         For kind 'eom', 'cc2' and 'tddft', symmetry=[s0,s1,...] is the symmetry of the reference state, followed by
         the symmetries of the excited states; a repeated symmetry requests more states of that symmetry.
-        The reference state is assumed to be totally symmetric. spin=[m0,m1,...] is the spin of the reference state,
+        The reference state is assumed to be totally symmetric, and counts as one state of symmetry 1 in the
+        'number' of singlet states, though it is not mentioned if it is the only one. spin=[m0,m1,...] is the spin of the reference state,
         followed by that of the excited states, which must either all be m0, or all m0+2 for triplet states.
 
         :return: The states, or None if the variables are absent or cannot be interpreted.
@@ -1032,10 +1075,12 @@ class InputSpecification(UserDict):
             counts = {}
             for symmetry in symmetries:
                 counts[symmetry] = counts.get(symmetry, 0) + 1
-            counts[1] -= 1  # the reference state
+            # the number of singlet states of symmetry 1 includes the reference state, which is not mentioned if it is alone
+            if triplet:
+                counts[1] -= 1
             states = []
             for symmetry in sorted(counts):
-                if counts[symmetry] > 0:
+                if counts[symmetry] > (0 if triplet or symmetry != 1 else 1):
                     state = {'number': counts[symmetry]}
                     if symmetry != 1: state['symmetry'] = symmetry
                     if triplet: state['spin'] = spins[0] + 2
@@ -1085,8 +1130,7 @@ class InputSpecification(UserDict):
         and move the requested states to the 'states' field.
 
         The eom directive lists states as -n.sym (the first n states of symmetry sym, counting the ground state
-        in symmetry 1). The 'number' of a state in the specification is the number of excited states, so the
-        ground state is not counted. Anything else in the directive, such as an explicit state or an option,
+        in symmetry 1), which is also the 'number' of the state in the specification. Anything else in the directive, such as an explicit state or an option,
         is too complicated, and leaves the step as it was.
 
         :return: whether the step was converted.
@@ -1105,9 +1149,7 @@ class InputSpecification(UserDict):
                 return False  # a specific state other than the lowest
             if match.group(1) != '-' and symmetry == 1:
                 return False  # state 1.1 is the ground state
-            if symmetry == 1:
-                number -= 1
-            if number < 1:
+            if number < 1 or (symmetry == 1 and number == 1):
                 return False
             state = {'number': number}
             if symmetry != 1:
@@ -1150,7 +1192,8 @@ class InputSpecification(UserDict):
         'states' field. The step immediately following, if it is a tddft with the same other options, is treated
         in the same way, so that a pair of steps for singlets and triplets is read as a single set of states.
 
-        States are given as -n.sym, ie the first n excitations of symmetry sym.
+        States are given as -n.sym, ie the first n excitations of symmetry sym. The 'number' of singlet states of
+        symmetry 1 in the specification includes the reference state, so is n+1.
 
         :return: whether the step was converted.
         """
@@ -1172,6 +1215,8 @@ class InputSpecification(UserDict):
                     state['symmetry'] = int(match.group(2))
                 if triplet:
                     state['spin'] = self.open_shell_electrons + 2
+                elif match.group(2) == '1':
+                    state['number'] += 1  # the number of singlets in symmetry 1 includes the reference state
                 new_states.append(state)
             first_options = options
             states += new_states
@@ -1203,14 +1248,26 @@ class InputSpecification(UserDict):
         for state in states:
             if 'charge' in state or 'weight' in state or state.get('spin', reference_spin) not in by_spin:
                 raise ValueError('tddft supports only singlet and triplet states, without charge or weight')
-            by_spin[state.get('spin', reference_spin)].append(
-                '-' + str(state.get('number', 1)) + '.' + str(state.get('symmetry', 1)))
+            excitations = self._excitations(state)
+            if excitations > 0:
+                by_spin[state.get('spin', reference_spin)].append(
+                    '-' + str(excitations) + '.' + str(state.get('symmetry', 1)))
         steps = []
         for spin, entries in by_spin.items():
             if entries:
                 steps.append(','.join(['tddft', 'states=[' + ','.join(entries) + ']'] + options
                                       + (['triplet=1'] if spin == reference_spin + 2 else [])))
         return steps
+
+    def _excitations(self, state: dict) -> int:
+        r"""
+        The number of excited states described by an entry of 'states' for eom-ccsd, cc2 or tddft. The 'number' of
+        singlet states of symmetry 1 includes the reference state, which is not an excitation.
+        """
+        number = state.get('number', 1)
+        if state.get('symmetry', 1) == 1 and state.get('spin', self.open_shell_electrons) == self.open_shell_electrons:
+            number -= 1
+        return number
 
     def _eom_ccsd_step(self, step: str, bare: bool = False) -> str:
         r"""
@@ -1230,7 +1287,10 @@ class InputSpecification(UserDict):
                 raise ValueError('eom-ccsd supports only singlet states, without charge or weight')
             symmetry = state.get('symmetry', 1)
             number = state.get('number', 1)
-            entries.append('-' + str(number + (1 if symmetry == 1 else 0)) + '.' + str(symmetry))
+            if self._excitations(state) > 0:
+                entries.append('-' + str(number) + '.' + str(symmetry))
+        if not entries:
+            raise ValueError('eom-ccsd requires at least one excited state')
         js = JobStep(step)
         js.command = 'ccsd'
         js.directives = [d for d in js.directives if d.strip()] + ['eom' if bare else 'eom,' + ','.join(entries)]
@@ -1364,6 +1424,38 @@ class InputSpecification(UserDict):
         _input += '\n'
         return _input
 
+    def _state_step_kinds(self) -> set:
+        r"""The kinds ('multi', 'eom', 'cc2', 'tddft') of method step that use the 'states' field."""
+        kinds = set()
+        defaulted = self.with_defaults
+        for key in ['geometry_method', 'method']:
+            steps = defaulted.get(key, [])
+            for step in _expand_tddft([steps] if isinstance(steps, str) else steps):
+                if _multiconfigurational_command(step):
+                    kinds.add('multi')
+                elif _eom_ccsd_command(step):
+                    kinds.add('eom')
+                elif _cc2_command(step) and (step.strip().lower().startswith('df-') or self.get('density_fitting')):
+                    kinds.add('cc2')
+                elif _tddft_command(step) and self._split_tddft_options(step)[1] is None:
+                    kinds.add('tddft')
+        return kinds
+
+    def _simple_state_charge_spin(self) -> dict:
+        r"""
+        If no method step uses the 'states' field, but it describes a single state of symmetry 1, the charge and
+        spin of that state, as for the top-level fields.
+        """
+        states = self.get('states')
+        if isinstance(states, dict):
+            states = [states]
+        if not states or len(states) != 1 or self._state_step_kinds():
+            return {}
+        state = states[0]
+        if state.get('symmetry', 1) != 1 or state.get('number', 1) != 1:
+            return {}
+        return {k: state[k] for k in ['charge', 'spin'] if k in state}
+
     def _states_plan(self) -> dict | None:
         r"""
         How the 'states' field is to be written.
@@ -1378,19 +1470,7 @@ class InputSpecification(UserDict):
             states = [states]
         if not states:
             return None
-        kinds = set()
-        defaulted = self.with_defaults
-        for key in ['geometry_method', 'method']:
-            steps = defaulted.get(key, [])
-            for step in [steps] if isinstance(steps, str) else steps:
-                if _multiconfigurational_command(step):
-                    kinds.add('multi')
-                elif _eom_ccsd_command(step):
-                    kinds.add('eom')
-                elif _cc2_command(step) and (step.strip().lower().startswith('df-') or self.get('density_fitting')):
-                    kinds.add('cc2')
-                elif _tddft_command(step) and self._split_tddft_options(step)[1] is None:
-                    kinds.add('tddft')
+        kinds = self._state_step_kinds()
         if len(kinds) != 1:
             return None
         kind = kinds.pop()
@@ -1423,8 +1503,10 @@ class InputSpecification(UserDict):
         for state in states:
             if 'charge' in state or 'weight' in state:
                 raise ValueError(kind + ' does not support states with charge or weight')
-            symmetry += [state.get('symmetry', 1)] * state.get('number', 1)
-            spin += [state.get('spin', reference_spin)] * state.get('number', 1)
+            symmetry += [state.get('symmetry', 1)] * self._excitations(state)
+            spin += [state.get('spin', reference_spin)] * self._excitations(state)
+        if len(symmetry) < 2:
+            raise ValueError(kind + ' requires at least one excited state')
         if kind == 'eom':
             if any(m != reference_spin for m in spin):
                 raise ValueError('eom-ccsd supports only singlet states')
@@ -1441,6 +1523,7 @@ class InputSpecification(UserDict):
         _input = ''
         if type(method) is str:
             method = [method]
+        method = _expand_tddft(method)
         multiconfigurational_done = False
         by_variables = self._states_plan() is not None
         if not by_variables:
