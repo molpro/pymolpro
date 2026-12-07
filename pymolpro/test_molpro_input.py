@@ -580,6 +580,35 @@ def test_tddft_variables(methods):
     assert reread['states'] == [{'number': 2}] and 'variables' not in reread
 
 
+def test_simple_variables_give_no_states(methods):
+    methods.extend(['MULTI', 'CASSCF'])
+    for text, expected in [('set,spin=[2]\n', {'spin': 2}), ('set,spin=[2]\nset,symmetry=[1]\n', {'spin': 2}),
+                           ('set,symmetry=[1]\nset,state=[1]\n', {}), ('set,charge=1\nset,spin=[1]\n', {'charge': 1, 'spin': 1})]:
+        spec = InputSpecification('geometry={he}\n' + text + '{hf}\n{multi}\n')
+        assert 'states' not in spec and 'variables' not in spec
+        assert {k: spec[k] for k in ['spin', 'charge'] if k in spec} == expected
+
+
+def test_cc2_variables(methods):
+    methods.append('CC2')
+    spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['hf', 'df-cc2'],
+                                             'states': [{'number': 2}, {'number': 1, 'symmetry': 3}]})
+    text = spec.molpro_input()
+    assert 'set,symmetry=[1,1,1,3]\n' in text and 'states' not in text.split('set,symmetry')[1]
+    reread = InputSpecification(text)
+    assert reread['states'] == spec['states'] and 'variables' not in reread
+    spec['states'] = [{'number': 1, 'spin': 2}, {'number': 1, 'symmetry': 2, 'spin': 2}]  # triplets
+    text = spec.molpro_input()
+    assert 'set,spin=[0,2,2]\nset,symmetry=[1,1,2]\n' in text
+    assert InputSpecification(text)['states'] == spec['states']
+    # explicit options take priority over variables
+    reread = InputSpecification('geometry={he}\nset,symmetry=[1,2]\n{hf}\n{df-cc2,states=[-2.1]}\n')
+    assert 'states' not in reread
+    spec['states'] = [{'number': 1}, {'number': 1, 'spin': 2}]
+    with pytest.raises(ValueError):
+        spec.molpro_input()
+
+
 def test_tddft_unrepresentable_left_alone(methods):
     methods.append('TDDFT')
     for step in ['tddft,states=[2.1]', 'tddft,states=[-2.1],states=[-1.2]', 'tddft']:

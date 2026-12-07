@@ -206,6 +206,11 @@ def _multiconfigurational_command(step: str) -> bool:
 _eom_ccsd_method = 'eom-ccsd'
 
 
+def _cc2_command(step: str) -> bool:
+    """Whether a method step is cc2 or df-cc2, which compute excited states if states are specified."""
+    return re.split(r'[,;\n]', step.strip().lstrip('{'))[0].strip().lower() in ['cc2', 'df-cc2']
+
+
 def _eom_ccsd_command(step: str) -> bool:
     """Whether a method step is the pseudo-method eom-ccsd, which is written as a ccsd step with an eom directive."""
     return re.split(r'[,;\n]', step.strip().lstrip('{'))[0].strip().lower() == _eom_ccsd_method
@@ -641,8 +646,8 @@ class InputSpecification(UserDict):
                     # print('field, key=', key, 'value=', value)
                     if key == 'charge':
                         self['charge'] = int(value)
-                    elif key == 'spin' and not value.strip().startswith('['):
-                        self['spin'] = int(value)
+                    elif key == 'spin' and re.fullmatch(r'\[? *-?\d+ *\]?', value.strip()):
+                        self['spin'] = int(value.strip().strip('[]'))  # a single value, however written
                         variables.pop('spin', None)
                     else:
                         if key == 'spin':
@@ -918,6 +923,10 @@ class InputSpecification(UserDict):
                     done = self._extract_tddft_states_from_variables(index, variables)
                 if done:
                     return
+            elif command in ['cc2', 'df-cc2']:
+                if not any(re.match(' *(states|triplet) *(=|,|$)', option, re.IGNORECASE) for option in step.options):
+                    if self._extract_cc2_states_from_variables(variables):
+                        return
             elif command == 'ccsd':
                 eom = [d for d in step.directives if re.match(' *eom *(,|$)', d, re.IGNORECASE)]
                 if len(eom) == 1 and re.fullmatch(' *eom *(!.*)?', eom[0], re.IGNORECASE):
@@ -959,7 +968,7 @@ class InputSpecification(UserDict):
         the number of states of each, weight=[...] the weights of all of them in turn, and spin=[m1,m2,...]
         the spin of each set.
 
-        For kind 'eom' and 'tddft', symmetry=[s0,s1,...] is the symmetry of the reference state, followed by
+        For kind 'eom', 'cc2' and 'tddft', symmetry=[s0,s1,...] is the symmetry of the reference state, followed by
         the symmetries of the excited states; a repeated symmetry requests more states of that symmetry.
         The reference state is assumed to be totally symmetric. spin=[m0,m1,...] is the spin of the reference state,
         followed by that of the excited states, which must either all be m0, or all m0+2 for triplet states.
@@ -980,11 +989,11 @@ class InputSpecification(UserDict):
         symmetry_key, spin_key = find('symmetry'), find('spin')
         symmetries = as_list(symmetry_key, int)
         spins = as_list(spin_key, int)
+        if symmetry_key is None and kind == 'multi' and (spins or find('state') is not None):
+            symmetries = [1] * max(len(spins or []), len(as_list(find('state'), int) or []), 1)
         if not symmetries or (spin_key is not None and spins is None):
             return None
-        consumed = [symmetry_key]
-        if spin_key is not None:
-            consumed.append(spin_key)
+        consumed = [k for k in (symmetry_key, spin_key) if k is not None]
         if kind == 'multi':
             numbers = [1] * len(symmetries)
             if find('state') is not None:
@@ -1018,6 +1027,8 @@ class InputSpecification(UserDict):
                     return None
             if triplet and kind == 'eom':
                 return None
+            if kind == 'cc2' and symmetries[0] != 1:
+                return None
             counts = {}
             for symmetry in symmetries:
                 counts[symmetry] = counts.get(symmetry, 0) + 1
@@ -1043,6 +1054,14 @@ class InputSpecification(UserDict):
         if triplet is not None:
             return False
         states = self._states_from_variables(variables, 'tddft')
+        if not states:
+            return False
+        self['states'] = states
+        return True
+
+    def _extract_cc2_states_from_variables(self, variables: dict) -> bool:
+        r"""Take the states of a cc2 or df-cc2 step, which has no explicit states or triplet option, from the variables."""
+        states = self._states_from_variables(variables, 'cc2')
         if not states:
             return False
         self['states'] = states
@@ -1368,6 +1387,8 @@ class InputSpecification(UserDict):
                     kinds.add('multi')
                 elif _eom_ccsd_command(step):
                     kinds.add('eom')
+                elif _cc2_command(step) and (step.strip().lower().startswith('df-') or self.get('density_fitting')):
+                    kinds.add('cc2')
                 elif _tddft_command(step) and self._split_tddft_options(step)[1] is None:
                     kinds.add('tddft')
         if len(kinds) != 1:
@@ -1409,8 +1430,10 @@ class InputSpecification(UserDict):
                 raise ValueError('eom-ccsd supports only singlet states')
             return {'symmetry': '[' + numbers(symmetry) + ']'}
         if any(m not in [reference_spin, reference_spin + 2] for m in spin):
-            raise ValueError('tddft supports only singlet and triplet states')
+            raise ValueError(kind + ' supports only singlet and triplet states')
         if len(set(spin[1:])) > 1:
+            if kind == 'cc2':
+                raise ValueError('cc2 singlet and triplet states need separate steps')
             return None  # singlets and triplets need separate steps
         return {'symmetry': '[' + numbers(symmetry) + ']', 'spin': '[' + numbers(spin) + ']'}
 
