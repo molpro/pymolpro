@@ -704,6 +704,19 @@ class Project(pysjef.project.Project):
             geoms.append(atoms)
         return geoms
 
+    def point_group(self, preamble='//', instance=-1) -> str | None:
+        """
+        Obtain the point group that Molpro used, from the job output
+
+        :param preamble: Prepend this to the xpath search expression to locate the symmetry element
+        :param instance: In the case of multiple occurrences in the output stream, which one
+        :return: The name of the point group, eg C2v, or None if the output does not have one
+        """
+        nodes = self.xpath(preamble + "*/cml:symmetry[@pointGroup]")
+        if not nodes:
+            return None
+        return nodes[instance].xpath("@pointGroup")[0]
+
     def xyz(self, preamble='//', instance=-1, title=''):
         """
         Obtain a geometry in xyz file format
