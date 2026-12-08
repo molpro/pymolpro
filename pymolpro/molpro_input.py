@@ -34,6 +34,21 @@ def symmetry_commands():
     return _symmetry_commands
 
 
+#: The number of irreducible representations of the Abelian point groups, the subgroups of D2h, that Molpro works in
+_abelian_group_irreps = {'c1': 1, 'ci': 2, 'cs': 2, 'c2': 2, 'c2v': 4, 'c2h': 4, 'd2': 4, 'd2h': 8}
+
+
+def number_of_symmetries(point_group: str) -> int | None:
+    r"""
+    The number of irreducible representations, and so of orbital symmetries, of the point group that Molpro
+    uses, as reported in its output.
+
+    :param point_group: The name of the point group, eg C2v. Case is ignored.
+    :return: The number of irreducible representations, or None if the point group is not recognised.
+    """
+    return _abelian_group_irreps.get(str(point_group).strip().lower())
+
+
 _symmetry_command_aliases = {
     'nosym': 'symmetry,nosym',
 }
@@ -204,6 +219,13 @@ def _multiconfigurational_command(step: str) -> bool:
 
 
 _eom_ccsd_method = 'eom-ccsd'
+
+#: The orbital spaces that can be defined in the 'spaces' field
+_space_keys = ['frozen', 'core', 'closed', 'occ']
+
+#: Response methods that are not in the Molpro registry, but which the reader recognises as method steps, so that
+#: the states specified in them can be read into the 'states' field. They are not offered as supported_methods().
+_response_methods = ['tddft', 'cc2', _eom_ccsd_method]
 
 
 def _cc2_command(step: str) -> bool:
@@ -471,7 +493,7 @@ class InputSpecification(UserDict):
         super(InputSpecification, self).__init__()
         if allowed_methods is None:
             allowed_methods = []
-        self.allowed_methods = list(set(allowed_methods).union(set(supported_methods())))
+        self.allowed_methods = list(set(allowed_methods).union(set(supported_methods())).union(_response_methods))
         self.directory = directory
         self.procname = 'ansatz'
         # print('self.allowed_methods',self.allowed_methods)
@@ -796,6 +818,7 @@ class InputSpecification(UserDict):
         #     parse_method(self, self['precursor_methods'][-1])
         #     self['precursor_methods'].pop()
         self._extract_states(variables)
+        self._extract_spaces(variables)
         if variables:
             self['variables'] = variables
         if 'hamiltonian' not in self:
@@ -888,6 +911,10 @@ class InputSpecification(UserDict):
             if key in state_variables:
                 _input += 'set,' + key + '=' + state_variables[key] + '\n'
 
+        for key in _space_keys:
+            if key in self.get('spaces', {}):
+                _input += 'set,' + key + '=[' + ','.join(str(i) for i in self['spaces'][key]) + ']\n'
+
         if 'variables' in self:
             for k, v in self['variables'].items():
                 if v != '':
@@ -904,7 +931,7 @@ class InputSpecification(UserDict):
                     _input += ',' + k.lower() + ('=' + str(v) if str(v) != '' else '')
                 _input += '\n'
 
-        if 'core_correlation' in self:
+        if 'core_correlation' in self and 'core' not in self.get('spaces', {}):
             _input += 'core,' + self['core_correlation'] + '\n'
 
         _job_type_commands = defaulted_spec['job_type_commands'][_job_type]
@@ -953,6 +980,21 @@ class InputSpecification(UserDict):
         return _input.rstrip('\n') + '\n'
 
     _reference_symmetry = 1  #: the symmetry of the reference state, while states are being extracted
+
+    def _extract_spaces(self, variables: dict):
+        r"""
+        Move the variables that define orbital spaces, such as set,frozen=[3,1,2], from variables into the 'spaces'
+        field, with lower-case keys. A core space supersedes, and so removes, core_correlation. A variable whose value is not a bracketed list of non-negative integers, no more
+        than 8 of them, is left where it is.
+        """
+        for key in list(variables):
+            if key.lower() in _space_keys and re.fullmatch(r'\[ *\d+ *(, *\d+ *){0,7}\]', variables[key].strip()):
+                if 'spaces' not in self:
+                    self['spaces'] = {}
+                self['spaces'][key.lower()] = [int(i) for i in variables[key].strip()[1:-1].split(',')]
+                del variables[key]
+        if 'core' in self.get('spaces', {}):
+            self.pop('core_correlation', None)  # an explicit core space supersedes core_correlation
 
     def _extract_states(self, variables: dict):
         r"""

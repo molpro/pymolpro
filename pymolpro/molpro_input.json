@@ -175,6 +175,17 @@
         ]
       }
     },
+    "spaces": {
+      "description": "Orbital spaces, as the number of orbitals of each symmetry (up to 8, depending on the symmetry of the molecule). Each is written as the corresponding set,key=[...] variable.",
+      "type": "object",
+      "propertyNames": {"enum": ["frozen", "core", "closed", "occ"]},
+      "additionalProperties": {
+        "type": "array",
+        "items": {"type": "integer", "minimum": 0},
+        "minItems": 1,
+        "maxItems": 8
+      }
+    },
     "variables": {
       "description": "Variables to be defined at the start of the job",
       "type": "object"

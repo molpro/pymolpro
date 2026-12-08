@@ -145,7 +145,7 @@ def test_variables(methods):
     # print('parsed recreated input', InputSpecification(create_input(specification)))
     assert InputSpecification(specification.molpro_input()) == specification
     assert specification['spin'] == 2
-    assert specification['variables']['occ'] == '[3,1,1]'
+    assert specification['spaces'] == {'occ': [3, 1, 1]} and 'variables' not in specification
 
 
 def test_too_complex(methods):
@@ -586,6 +586,52 @@ def test_tddft_variables(methods):
     assert reread['states'] == [{'number': 3}] and 'variables' not in reread
 
 
+def test_response_methods_read_without_being_supported(methods):
+    # tddft, cc2 and eom-ccsd are not in the registry, but must still be read as method steps
+    assert not {'tddft', 'cc2', 'eom-ccsd'} & {m.lower() for m in methods}
+    for method, states in [(['rks,lda'], [{'number': 2}]),
+                           (['rks,lda'], [{'number': 3}, {'symmetry': 2}]),
+                           (['hf', 'cc2'], [{'number': 2}]),
+                           (['hf', 'ccsd'], [{'number': 2}])]:
+        spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': method, 'states': states})
+        text = spec.molpro_input()
+        reread = InputSpecification(text)
+        assert reread['states'] == states, text
+        assert 'epilogue' not in reread and 'variables' not in reread, text
+        assert reread.molpro_input() == text
+    # the form that iMolpro writes
+    reread = InputSpecification('geometry={he}\nset,symmetry=[1,1,1]\n{df-rks,lda}\n{df-tddft}\n')
+    assert reread['states'] == [{'number': 3}] and reread['method'] == ['rks,lda']
+    assert reread.get('density_fitting') and 'epilogue' not in reread
+
+
+def test_spaces(methods):
+    spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['hf'],
+                                             'spaces': {'frozen': [3, 1, 2], 'occ': [4, 1, 1, 0]}})
+    spec.validate()
+    text = spec.molpro_input()
+    assert 'set,frozen=[3,1,2]\nset,occ=[4,1,1,0]\n' in text
+    reread = InputSpecification(text)
+    assert reread['spaces'] == {'frozen': [3, 1, 2], 'occ': [4, 1, 1, 0]}
+    assert 'variables' not in reread
+    assert reread.molpro_input() == text
+    # case is ignored on reading, and other variables are left alone
+    reread = InputSpecification('geometry={he}\nset,CLOSED=[1]\nset,core=[1, 0]\nset,foo=[1]\n{hf}\n')
+    assert reread['spaces'] == {'closed': [1], 'core': [1, 0]} and reread['variables'] == {'foo': '[1]'}
+    # a core space supersedes core_correlation, which is removed, and not written
+    reread = InputSpecification('geometry={he}\ncore,small\nset,core=[1]\n{hf}\n')
+    assert reread['spaces'] == {'core': [1]} and 'core_correlation' not in reread
+    reread['core_correlation'] = 'large'
+    assert 'core,large' not in reread.molpro_input() and 'set,core=[1]' in reread.molpro_input()
+    assert InputSpecification('geometry={he}\ncore,small\nset,occ=[1]\n{hf}\n')['core_correlation'] == 'small'
+    # something that is not a list of integers is not a space
+    assert 'spaces' not in InputSpecification('geometry={he}\nset,frozen=x\n{hf}\n')
+    # unknown spaces and too many symmetries are invalid
+    for bad in [{'bogus': [1]}, {'frozen': [1] * 9}, {'frozen': [-1]}]:
+        with pytest.raises(Exception):
+            InputSpecification(specification={'geometry': 'he', 'spaces': bad}).validate()
+
+
 def test_simple_variables_give_no_states(methods):
     methods.extend(['MULTI', 'CASSCF'])
     for text, expected in [('set,spin=[2]\n', {'spin': 2}), ('set,spin=[2]\nset,symmetry=[1]\n', {'spin': 2}),
@@ -758,3 +804,10 @@ def test_reference_symmetry_and_charge(methods):
     # and for coupled cluster, where an excitation of irrep k has the state symmetry of the product
     spec = InputSpecification(specification={'geometry': 'Ne', 'method': 'ks,pbe0', 'states': expected['states']})
     assert 'set,symmetry=[2,2,1]\n' in spec.molpro_input()
+
+
+def test_number_of_symmetries():
+    from pymolpro.molpro_input import number_of_symmetries
+    assert [number_of_symmetries(g) for g in ['C1', 'Cs', 'Ci', 'C2', 'C2v', 'C2h', 'D2', 'D2h']] == [1, 2, 2, 2, 4, 4, 4, 8]
+    assert number_of_symmetries('c2V') == 4
+    assert number_of_symmetries('Td') is None and number_of_symmetries(None) is None
