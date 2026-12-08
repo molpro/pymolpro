@@ -6,14 +6,14 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>JSON schema for input &mdash; pymolpro 1.21.20 documentation</title>
+  <title>JSON schema for input &mdash; pymolpro 1.22.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
 
   
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=8394dd85"></script>
+      <script src="_static/documentation_options.js?v=c9c46145"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
@@ -21,7 +21,7 @@
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
     <link rel="next" title="pymolpro" href="modules.html" />
-    <link rel="prev" title="pymolpro (version 1.21.20)" href="index.html" /> 
+    <link rel="prev" title="pymolpro (version 1.22.0)" href="index.html" /> 
 </head>
 
 <body class="wy-body-for-nav"> 
@@ -321,6 +321,21 @@
 <tr class="row-even"><td><p>default</p></td>
 <td colspan="3"><p>0</p></td>
 </tr>
+<tr class="row-odd"><td rowspan="4"><ul class="simple">
+<li><p>states</p></li>
+</ul>
+</td>
+<td colspan="4"><p>Electronic states to be calculated. Either a single state or an array of states.</p></td>
+</tr>
+<tr class="row-even"><td rowspan="3"><p>oneOf</p></td>
+<td colspan="3"><p><span class="xref std std-ref">#/$defs/state</span></p></td>
+</tr>
+<tr class="row-odd"><td><p>type</p></td>
+<td colspan="2"><p><em>array</em></p></td>
+</tr>
+<tr class="row-even"><td><p>items</p></td>
+<td colspan="2"><p><span class="xref std std-ref">#/$defs/state</span></p></td>
+</tr>
 <tr class="row-odd"><td rowspan="3"><ul class="simple">
 <li><p>properties</p></li>
 </ul>
@@ -478,6 +493,74 @@
 <tr class="row-odd"><td><p>additionalProperties</p></td>
 <td colspan="4"><p>false</p></td>
 </tr>
+<tr class="row-even"><td colspan="5"><p>$defs</p></td>
+</tr>
+<tr class="row-odd"><td rowspan="16"><ul class="simple">
+<li><p>state</p></li>
+</ul>
+</td>
+<td colspan="4"><p>Specification of an electronic state group</p></td>
+</tr>
+<tr class="row-even"><td><p>type</p></td>
+<td colspan="3"><p><em>object</em></p></td>
+</tr>
+<tr class="row-odd"><td colspan="4"><p>properties</p></td>
+</tr>
+<tr class="row-even"><td rowspan="2"><ul class="simple">
+<li><p>charge</p></li>
+</ul>
+</td>
+<td colspan="3"><p>Overall electrical charge</p></td>
+</tr>
+<tr class="row-odd"><td><p>type</p></td>
+<td colspan="2"><p><em>integer</em></p></td>
+</tr>
+<tr class="row-even"><td rowspan="2"><ul class="simple">
+<li><p>spin</p></li>
+</ul>
+</td>
+<td colspan="3"><p>Spin multiplicity minus 1, ie twice the spin quantum number</p></td>
+</tr>
+<tr class="row-odd"><td><p>type</p></td>
+<td colspan="2"><p><em>integer</em></p></td>
+</tr>
+<tr class="row-even"><td rowspan="2"><ul class="simple">
+<li><p>symmetry</p></li>
+</ul>
+</td>
+<td colspan="3"><p>Irreducible representation number</p></td>
+</tr>
+<tr class="row-odd"><td><p>type</p></td>
+<td colspan="2"><p><em>integer</em></p></td>
+</tr>
+<tr class="row-even"><td rowspan="3"><ul class="simple">
+<li><p>number</p></li>
+</ul>
+</td>
+<td colspan="3"><p>Number of states of this symmetry (the STATE directive). For eom-ccsd, cc2 and tddft (and a ks or ccsd method with excited states), the first state is the reference state, and counts towards the number of states of its symmetry, so that a first state with number 2 is the reference and one excited state of the same symmetry</p></td>
+</tr>
+<tr class="row-odd"><td><p>type</p></td>
+<td colspan="2"><p><em>integer</em></p></td>
+</tr>
+<tr class="row-even"><td><p>minimum</p></td>
+<td colspan="2"><p>1</p></td>
+</tr>
+<tr class="row-odd"><td rowspan="3"><ul class="simple">
+<li><p>weight</p></li>
+</ul>
+</td>
+<td colspan="3"><p>Weights of the states of this symmetry in the state average (the WEIGHT directive), in simple list form</p></td>
+</tr>
+<tr class="row-even"><td><p>type</p></td>
+<td colspan="2"><p><em>array</em></p></td>
+</tr>
+<tr class="row-odd"><td><p>items</p></td>
+<td><p>type</p></td>
+<td><p><em>number</em></p></td>
+</tr>
+<tr class="row-even"><td><p>additionalProperties</p></td>
+<td colspan="3"><p>false</p></td>
+</tr>
 </tbody>
 </table>
 </section>
@@ -487,7 +570,7 @@
            </div>
           </div>
           <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
-        <a href="index.html" class="btn btn-neutral float-left" title="pymolpro (version 1.21.20)" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="index.html" class="btn btn-neutral float-left" title="pymolpro (version 1.22.0)" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
         <a href="modules.html" class="btn btn-neutral float-right" title="pymolpro" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
