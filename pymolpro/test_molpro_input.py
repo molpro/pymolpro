@@ -586,6 +586,25 @@ def test_tddft_variables(methods):
     assert reread['states'] == [{'number': 3}] and 'variables' not in reread
 
 
+def test_response_methods_read_without_being_supported(methods):
+    # tddft, cc2 and eom-ccsd are not in the registry, but must still be read as method steps
+    assert not {'tddft', 'cc2', 'eom-ccsd'} & {m.lower() for m in methods}
+    for method, states in [(['rks,lda'], [{'number': 2}]),
+                           (['rks,lda'], [{'number': 3}, {'symmetry': 2}]),
+                           (['hf', 'cc2'], [{'number': 2}]),
+                           (['hf', 'ccsd'], [{'number': 2}])]:
+        spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': method, 'states': states})
+        text = spec.molpro_input()
+        reread = InputSpecification(text)
+        assert reread['states'] == states, text
+        assert 'epilogue' not in reread and 'variables' not in reread, text
+        assert reread.molpro_input() == text
+    # the form that iMolpro writes
+    reread = InputSpecification('geometry={he}\nset,symmetry=[1,1,1]\n{df-rks,lda}\n{df-tddft}\n')
+    assert reread['states'] == [{'number': 3}] and reread['method'] == ['rks,lda']
+    assert reread.get('density_fitting') and 'epilogue' not in reread
+
+
 def test_simple_variables_give_no_states(methods):
     methods.extend(['MULTI', 'CASSCF'])
     for text, expected in [('set,spin=[2]\n', {'spin': 2}), ('set,spin=[2]\nset,symmetry=[1]\n', {'spin': 2}),

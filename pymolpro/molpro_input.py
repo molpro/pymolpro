@@ -205,6 +205,10 @@ def _multiconfigurational_command(step: str) -> bool:
 
 _eom_ccsd_method = 'eom-ccsd'
 
+#: Response methods that are not in the Molpro registry, but which the reader recognises as method steps, so that
+#: the states specified in them can be read into the 'states' field. They are not offered as supported_methods().
+_response_methods = ['tddft', 'cc2', _eom_ccsd_method]
+
 
 def _cc2_command(step: str) -> bool:
     """Whether a method step is cc2 or df-cc2, which compute excited states if states are specified."""
@@ -471,7 +475,7 @@ class InputSpecification(UserDict):
         super(InputSpecification, self).__init__()
         if allowed_methods is None:
             allowed_methods = []
-        self.allowed_methods = list(set(allowed_methods).union(set(supported_methods())))
+        self.allowed_methods = list(set(allowed_methods).union(set(supported_methods())).union(_response_methods))
         self.directory = directory
         self.procname = 'ansatz'
         # print('self.allowed_methods',self.allowed_methods)
