@@ -13,7 +13,7 @@
         "charge": {"type": "integer", "description": "Overall electrical charge"},
         "spin": {"type": "integer", "description": "Spin multiplicity minus 1, ie twice the spin quantum number"},
         "symmetry": {"type": "integer", "description": "Irreducible representation number"},
-        "number": {"type": "integer", "minimum": 1, "description": "Number of states of this symmetry (the STATE directive). For eom-ccsd, cc2 and tddft, singlet states of symmetry 1 are counted including the ground state, so that 2 means the ground state and one excitation"},
+        "number": {"type": "integer", "minimum": 1, "description": "Number of states of this symmetry (the STATE directive). For eom-ccsd, cc2 and tddft (and a ks or ccsd method with excited states), the first state is the reference state, and counts towards the number of states of its symmetry, so that a first state with number 2 is the reference and one excited state of the same symmetry"},
         "weight": {"type": "array", "items": {"type": "number"}, "description": "Weights of the states of this symmetry in the state average (the WEIGHT directive), in simple list form"}
       },
       "additionalProperties": false
