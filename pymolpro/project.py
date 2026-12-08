@@ -28,7 +28,7 @@ from urllib.request import urlretrieve
 from urllib.parse import urlsplit
 
 import pymolpro
-from pymolpro.molpro_input import schema, InputSpecification
+from pymolpro.molpro_input import schema, InputSpecification, canonicalise
 
 from pymolpro.elements import periodic_table
 import logging
@@ -409,6 +409,7 @@ class Project(pysjef.project.Project):
             return
         elif input is not None:
             self.write_input(input)
+            self._record_specification_of_input(input)
             return
 
         if specification is not None and type(specification) is str:
@@ -447,6 +448,25 @@ class Project(pysjef.project.Project):
         if _input:
             self.input_specification = InputSpecification(specification=_input)
             self._write_input_if_changed()
+
+    def _record_specification_of_input(self, input: str):
+        r"""
+        After a raw input string has been written verbatim to the input file, keep its parsed specification in
+        self.input_specification and the property store, but only if the parser can represent the whole input,
+        meaning that the specification regenerates an input equivalent to the original. Otherwise any
+        specification left from earlier is discarded, since it no longer describes the input file.
+        """
+        try:
+            specification = InputSpecification(input)
+            if specification and canonicalise(specification.molpro_input()) == canonicalise(input):
+                self.input_specification = specification
+                self.property_set({'input_specification': json.dumps(dict(specification))})
+                return
+        except Exception:
+            pass
+        if hasattr(self, 'input_specification'):
+            del self.input_specification
+        self.property_delete('input_specification')
 
     def _write_input_if_changed(self):
         r"""

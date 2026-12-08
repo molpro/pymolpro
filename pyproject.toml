@@ -8,13 +8,13 @@ authors = [
 ]
 description = "Python support for Molpro"
 readme = "README.rst"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
 ]
-dependencies = ["numpy", "pysjef>=1.45.31", "scipy>=1.9.3", "chemcoord", "lxml", "pandas<3", "legacy-quadpy==0.16.10", "ase>=3.23.0", "jsonschema>=4.0.0", "jinja2", "regex", ]
+dependencies = ["numpy", "pysjef>=1.45.36", "scipy>=1.9.3", "chemcoord", "lxml", "pandas<3", "legacy-quadpy==0.16.10", "ase>=3.23.0", "jsonschema>=4.0.0", "jinja2", "regex", ]
 
 [project.urls]
 Homepage = "https://github.com/molpro/pymolpro"

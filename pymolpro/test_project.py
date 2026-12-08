@@ -36,6 +36,19 @@ class TestProject(unittest.TestCase):
     def test_local_molpro(self):
         print('local molpro root', self.project.local_molpro_root)
 
+    def test_raw_input_specification(self):
+        import json, tempfile
+        with tempfile.TemporaryDirectory() as location:
+            project = pymolpro.Project('raw_input', location=location, record_as_recent=False,
+                                       input='geometry={He}\nrhf')
+            self.assertEqual(['rhf'], project.input_specification['method'])
+            self.assertEqual(['rhf'], json.loads(project.property_get('input_specification')['input_specification'])['method'])
+            with open(project.input_file_path) as f:
+                self.assertEqual('geometry={He}\nrhf', f.read())  # written verbatim
+            project.input('geometry={He}\nif(x.eq.1) then\nrhf\nendif\n')  # cannot be represented
+            self.assertFalse(hasattr(project, 'input_specification'))
+            self.assertEqual({}, project.property_get('input_specification'))
+
     def test_pairs_discovery(self):
         pair_energies = 0.0
         for tuple in self.project.singles() + self.project.pairs():
