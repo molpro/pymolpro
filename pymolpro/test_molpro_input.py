@@ -510,7 +510,7 @@ def test_eom_ccsd(methods):
     # the number of states of symmetry 1 includes the reference state
     assert 'set,symmetry=[1,1,1,1,3,3]\n{hf}\n{ccsd\neom}\n' in text
     reread = InputSpecification(text)
-    assert reread['states'] == spec['states'] and reread['method'] == ['hf', 'eom-ccsd']
+    assert reread['states'] == spec['states'] and reread['method'] == ['hf', 'ccsd']
     assert 'variables' not in reread
     assert reread.molpro_input() == text
     spec['states'] = {'number': 1, 'symmetry': 2}
@@ -527,7 +527,7 @@ def test_eom_ccsd_program_specific(methods):
     # program-specific directives are still recognised
     text = 'geometry={n;n,n,1.4}\n{hf}\n{ccsd\neom,-4.1,-2.3}\n'
     spec = InputSpecification(text)
-    assert spec['method'] == ['hf', 'eom-ccsd']
+    assert spec['method'] == ['hf', 'ccsd']
     assert spec['states'] == [{'number': 4}, {'number': 2, 'symmetry': 3}]
     # and written if the states cannot be given with variables, here because another step also uses them
     spec['method'] = ['hf', 'eom-ccsd', 'multi']
@@ -572,13 +572,13 @@ def test_tddft(methods):
 def test_tddft_variables(methods):
     methods.append('TDDFT')
     spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['ks,b3lyp', 'tddft,diagnost=1'],
-                                             'states': [{'number': 3}, {'number': 1, 'symmetry': 3}]})
+                                             'states': [{'number': 3}, {'symmetry': 3}]})
     text = spec.molpro_input()
-    assert 'set,spin=[0,0,0,0]\nset,symmetry=[1,1,1,3]\n{ks,b3lyp}\n{tddft,diagnost=1}\n' in text
+    assert 'set,symmetry=[1,1,1,3]\n{ks,b3lyp}\n{tddft,diagnost=1}\n' in text
     reread = InputSpecification(text)
     assert reread['states'] == spec['states'] and 'variables' not in reread and 'spin' not in reread
     assert reread.molpro_input() == text
-    spec['states'] = [{'number': 1, 'spin': 2}, {'number': 1, 'symmetry': 2, 'spin': 2}]  # triplets
+    spec['states'] = [{'spin': 2}, {'symmetry': 2, 'spin': 2}]  # triplets
     text = spec.molpro_input()
     assert 'set,spin=[0,2,2]\nset,symmetry=[1,1,2]\n' in text and 'triplet' not in text
     assert InputSpecification(text)['states'] == spec['states']
@@ -599,12 +599,12 @@ def test_simple_variables_give_no_states(methods):
 def test_cc2_variables(methods):
     methods.append('CC2')
     spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['hf', 'df-cc2'],
-                                             'states': [{'number': 3}, {'number': 1, 'symmetry': 3}]})
+                                             'states': [{'number': 3}, {'symmetry': 3}]})
     text = spec.molpro_input()
     assert 'set,symmetry=[1,1,1,3]\n' in text
     reread = InputSpecification(text)
     assert reread['states'] == spec['states'] and 'variables' not in reread
-    spec['states'] = [{'number': 1, 'spin': 2}, {'number': 1, 'symmetry': 2, 'spin': 2}]  # triplets
+    spec['states'] = [{'spin': 2}, {'symmetry': 2, 'spin': 2}]  # triplets
     text = spec.molpro_input()
     assert 'set,spin=[0,2,2]\nset,symmetry=[1,1,2]\n' in text
     assert InputSpecification(text)['states'] == spec['states']
@@ -662,3 +662,47 @@ def test_tddft_functional(methods):
     for step in ['tddft', 'tddft,states=[-2.1]', 'tddft,diagnost=1']:
         assert InputSpecification(specification={'geometry': 'He', 'method': ['ks,b3lyp', step]})['method'][-1] == step
         assert InputSpecification(specification={'geometry': 'He', 'method': ['hf', step]})['method'] == ['hf', step]
+
+
+def test_tddft_implied_by_ks_and_states(methods):
+    methods.append('TDDFT')
+    spec = InputSpecification(specification={'geometry': 'Ne', 'method': 'ks,pbe0',
+                                             'states': [{'symmetry': 1}, {'symmetry': 5}]})
+    text = spec.molpro_input()
+    assert text == 'geometry={Ne}\nset,symmetry=[1,5]\n{ks,pbe0}\n{tddft}\n'
+    reread = InputSpecification(text)
+    assert reread['method'] == ['ks,pbe0'] and reread['states'] == [{'symmetry': 1}, {'symmetry': 5}]
+    assert reread.molpro_input() == text
+    # the same from the short form of the input
+    assert InputSpecification('geometry={Ne}\nsymmetry=[1,5]\n{ks,pbe0}\n{tddft}\n')['method'] == ['ks,pbe0']
+    # uks, and triplets
+    spec = InputSpecification(specification={'geometry': 'Ne', 'method': 'uks,pbe0', 'states': [{'spin': 2}]})
+    assert spec.molpro_input() == 'geometry={Ne}\nset,spin=[0,2]\nset,symmetry=[1,1]\n{uks,pbe0}\n{tddft}\n'
+    # no excited states, so no tddft step; and a tddft step with options is kept
+    spec = InputSpecification(specification={'geometry': 'Ne', 'method': 'ks,pbe0', 'states': [{'symmetry': 1}]})
+    assert spec.molpro_input() == 'geometry={Ne}\n{ks,pbe0}\n'
+    reread = InputSpecification('geometry={Ne}\nsymmetry=[1,5]\n{ks,pbe0}\n{tddft,diagnost=1}\n')
+    assert reread['method'] == ['ks,pbe0', 'tddft,diagnost=1'] and reread['states'] == [{'symmetry': 1}, {'symmetry': 5}]
+
+
+def test_eom_and_cc2_implied_by_states(methods):
+    methods.append('CC2')
+    # a final ccsd step with excited states means EOM-CCSD
+    spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['hf', 'ccsd'],
+                                             'states': [{'symmetry': 1}, {'symmetry': 3}]})
+    text = spec.molpro_input()
+    assert text.endswith('set,symmetry=[1,3]\n{hf}\n{ccsd\neom}\n')
+    reread = InputSpecification(text)
+    assert reread['method'] == ['hf', 'ccsd'] and reread['states'] == [{'symmetry': 1}, {'symmetry': 3}]
+    assert reread.molpro_input() == text
+    # ground state only, or a perturbative triples step: plain coupled cluster
+    spec['states'] = [{'symmetry': 1}]
+    assert spec.molpro_input().endswith('{hf}\n{ccsd}\n')
+    spec['method'] = ['hf', 'ccsd(t)']
+    spec['states'] = [{'number': 2}]
+    assert spec.molpro_input().endswith('{hf}\n{ccsd(t)}\n')
+    # cc2 needs nothing added, whether or not density fitting is given
+    for method in ['cc2', 'df-cc2']:
+        spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': ['hf', method],
+                                                 'states': [{'symmetry': 1}, {'symmetry': 3}]})
+        assert 'set,symmetry=[1,3]\n' in spec.molpro_input() and spec.molpro_input().endswith('cc2}\n')

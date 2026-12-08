@@ -146,10 +146,6 @@ def supported_methods():
         if _procedures_registry[keyfound]['class'] == 'PROG':
             _supported_methods.append(_procedures_registry[keyfound]['name'])
 
-    # TODO temporary: the pseudo-method eom-ccsd is not (yet) in the procedures registry
-    if 'eom-ccsd' not in [m.lower() for m in _supported_methods]:
-        _supported_methods.append('EOM-CCSD')
-
     return _supported_methods
 
 
@@ -236,6 +232,11 @@ def _split_bracket_protected_string(string: str) -> list[str]:
 def _tddft_command(step: str) -> bool:
     """Whether a method step is a tddft step."""
     return re.split(r'[,;\n]', step.strip().lstrip('{'))[0].strip().lower() == 'tddft'
+
+
+def _kohn_sham_command(step: str) -> bool:
+    """Whether a method step is a ks, rks or uks step, possibly with a density-fitting prefix."""
+    return re.sub(r'^(df-|ldf-|pno-)', '', JobStep(step).command.strip().lower()) in ['ks', 'rks', 'uks']
 
 
 _orbital_commands = ['hf', 'rhf', 'uhf', 'ks', 'rks', 'uks', 'avas']
@@ -905,7 +906,7 @@ class InputSpecification(UserDict):
         if len(_job_type_commands) > 0:
             _input += '\nproc ' + self.procname + '\n'
         _method = self.with_defaults['geometry_method'] if 'geometry_method' in self else self.with_defaults['method']
-        _input += self._input_from_method(_method)
+        _input += self._input_from_method(_method, implied='geometry_method' not in self)
 
         if len(_job_type_commands) > 0:
             _input += 'endproc\n\n'
@@ -928,7 +929,7 @@ class InputSpecification(UserDict):
             if 'geometry_basis' in self and 'basis' in self and self.with_defaults['geometry_basis'] != \
                     self.with_defaults['basis']:
                 _input += self._input_from_basis(self['basis'])
-            _input += self._input_from_method(self.with_defaults['method'])
+            _input += self._input_from_method(self.with_defaults['method'], implied=True)
 
         if 'extrapolate' in self:
             _input += 'extrapolate,' + self['extrapolate'] + '\n'
@@ -968,6 +969,7 @@ class InputSpecification(UserDict):
                 else:
                     done = self._extract_tddft_states_from_variables(index, variables)
                 if done:
+                    self._drop_implied_tddft(index)
                     return
             elif command in ['cc2', 'df-cc2']:
                 if any(re.match(' *states *=', option, re.IGNORECASE) for option in step.options):
@@ -978,7 +980,7 @@ class InputSpecification(UserDict):
                 elif not any(re.match(' *triplet *(=|,|$)', option, re.IGNORECASE) for option in step.options):
                     if self._extract_cc2_states_from_variables(variables):
                         return
-            elif command == 'ccsd':
+            elif command == 'ccsd' and index == len(methods) - 1:  # the eom of the last step is implied by states
                 eom = [d for d in step.directives if re.match(' *eom *(,|$)', d, re.IGNORECASE)]
                 if len(eom) == 1 and re.fullmatch(' *eom *(!.*)?', eom[0], re.IGNORECASE):
                     done = self._extract_eom_states_from_variables(index, variables)
@@ -1022,7 +1024,7 @@ class InputSpecification(UserDict):
         For kind 'eom', 'cc2' and 'tddft', symmetry=[s0,s1,...] is the symmetry of the reference state, followed by
         the symmetries of the excited states; a repeated symmetry requests more states of that symmetry.
         The reference state is assumed to be totally symmetric, and counts as one state of symmetry 1 in the
-        'number' of singlet states, though it is not mentioned if it is the only one. spin=[m0,m1,...] is the spin of the reference state,
+        'number' of singlet states. spin=[m0,m1,...] is the spin of the reference state,
         followed by that of the excited states, which must either all be m0, or all m0+2 for triplet states.
 
         :return: The states, or None if the variables are absent or cannot be interpreted.
@@ -1084,23 +1086,33 @@ class InputSpecification(UserDict):
             counts = {}
             for symmetry in symmetries:
                 counts[symmetry] = counts.get(symmetry, 0) + 1
-            # the number of singlet states of symmetry 1 includes the reference state, which is not mentioned if it is alone
+            # the number of singlet states of symmetry 1 includes the reference state
             if triplet:
                 counts[1] -= 1
             states = []
             for symmetry in sorted(counts):
-                if counts[symmetry] > (0 if triplet or symmetry != 1 else 1):
-                    state = {'number': counts[symmetry]}
-                    if symmetry != 1: state['symmetry'] = symmetry
+                if counts[symmetry] > 0:
+                    state = {}
+                    if counts[symmetry] > 1: state['number'] = counts[symmetry]
+                    if symmetry != 1 or (not state and not triplet): state['symmetry'] = symmetry
                     if triplet: state['spin'] = spins[0] + 2
                     states.append(state)
-            if not states:
-                return None
+            if not any(state.get('symmetry', 1) != 1 or state.get('number', 1) > 1 or state.get('spin') for state in states):
+                return None  # no excited states
             if spins and spins[0] != self.open_shell_electrons:
                 self['spin'] = spins[0]
         for key in consumed:
             del variables[key]
         return states
+
+    def _drop_implied_tddft(self, index: int):
+        r"""
+        Remove method step number index if it is a plain tddft following a ks or uks step, since the tddft step is
+        implied by the ks step together with excited states in the 'states' field.
+        """
+        methods = self['method']
+        if index > 0 and methods[index].strip().lower() == 'tddft' and _kohn_sham_command(methods[index - 1]):
+            del methods[index]
 
     def _extract_tddft_states_from_variables(self, index: int, variables: dict) -> bool:
         r"""If tddft step number index has no explicit states or triplet option, take the states from the variables."""
@@ -1127,7 +1139,6 @@ class InputSpecification(UserDict):
         if not states:
             return False
         step = JobStep(self['method'][index])
-        step.command = _eom_ccsd_method
         step.directives = [d for d in step.directives if not re.match(' *eom *(,|$)', d, re.IGNORECASE)]
         self['method'][index] = step.dump(braces=False)
         self['states'] = states
@@ -1166,7 +1177,6 @@ class InputSpecification(UserDict):
             states.append(state)
         if not states:
             return False
-        step.command = _eom_ccsd_method
         step.directives = [d for d in step.directives if d is not eom[0]]
         self['method'][index] = step.dump(braces=False)
         self['states'] = states
@@ -1286,8 +1296,6 @@ class InputSpecification(UserDict):
         """
         states = self.get('states')
         if not _cc2_command(step) or not states:
-            return [step]
-        if not (step.strip().lower().startswith('df-') or self.get('density_fitting')):
             return [step]
         options, entries, triplet = self._split_tddft_options(step)
         if entries is not None or triplet is not None:
@@ -1462,13 +1470,13 @@ class InputSpecification(UserDict):
         defaulted = self.with_defaults
         for key in ['geometry_method', 'method']:
             steps = defaulted.get(key, [])
-            for step in _expand_tddft([steps] if isinstance(steps, str) else steps):
+            steps = [steps] if isinstance(steps, str) else steps
+            for step in self._with_implied_response_step(steps) if key == 'method' else _expand_tddft(steps):
                 if _multiconfigurational_command(step):
                     kinds.add('multi')
                 elif _eom_ccsd_command(step):
                     kinds.add('eom')
-                elif _cc2_command(step) and (step.strip().lower().startswith('df-') or self.get('density_fitting')) \
-                        and self._split_tddft_options(step)[1] is None:
+                elif _cc2_command(step) and self._split_tddft_options(step)[1] is None:
                     kinds.add('cc2')
                 elif _tddft_command(step) and self._split_tddft_options(step)[1] is None:
                     kinds.add('tddft')
@@ -1538,20 +1546,41 @@ class InputSpecification(UserDict):
             spin += [state.get('spin', reference_spin)] * self._excitations(state)
         if len(symmetry) < 2:
             return {}  # no excited states requested, so Molpro uses its defaults
-        if kind == 'eom':
-            result = {'symmetry': '[' + numbers(symmetry) + ']'}
-            if any(m != reference_spin for m in spin):
-                result['spin'] = '[' + numbers(spin) + ']'
-            return result
         if len(set(spin[1:])) > 1:
             return None  # singlets and triplets need separate steps
-        return {'symmetry': '[' + numbers(symmetry) + ']', 'spin': '[' + numbers(spin) + ']'}
+        result = {'symmetry': '[' + numbers(symmetry) + ']'}
+        if any(m != reference_spin for m in spin):  # singlets are the default
+            result['spin'] = '[' + numbers(spin) + ']'
+        return result
 
-    def _input_from_method(self, method) -> str:
+    def _with_implied_response_step(self, steps: list[str]) -> list[str]:
+        r"""
+        If the 'states' field asks for excited states, and the method has no step that uses states, supply the
+        response step that is implied by the last step: a tddft step after ks or uks, or eom for a final ccsd
+        step, which becomes the pseudo-method eom-ccsd. (A cc2 step needs nothing added.)
+        """
+        steps = _expand_tddft(steps)
+        states = self.get('states')
+        if isinstance(states, dict):
+            states = [states]
+        if not states or not steps or not any(self._excitations(state) > 0 for state in states):
+            return steps
+        if any(_multiconfigurational_command(step) or _eom_ccsd_command(step) or _cc2_command(step)
+               or _tddft_command(step) for step in steps):
+            return steps
+        if _kohn_sham_command(steps[-1]):
+            return steps + ['tddft']
+        last = JobStep(steps[-1])
+        if last.command.strip().lower() == 'ccsd':
+            last.command = _eom_ccsd_method
+            return steps[:-1] + [last.dump(braces=False)]
+        return steps
+
+    def _input_from_method(self, method, implied: bool = False) -> str:
         _input = ''
         if type(method) is str:
             method = [method]
-        method = _expand_tddft(method)
+        method = self._with_implied_response_step(method) if implied else _expand_tddft(method)
         multiconfigurational_done = False
         by_variables = self._states_plan() is not None
         if not by_variables:
