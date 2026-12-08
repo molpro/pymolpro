@@ -6,14 +6,14 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pymolpro package &mdash; pymolpro 1.22.0 documentation</title>
+  <title>pymolpro package &mdash; pymolpro 1.22.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
 
   
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=c9c46145"></script>
+      <script src="_static/documentation_options.js?v=6dbce55c"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
@@ -73,6 +73,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.molpro_input.hamiltonians"><code class="docutils literal notranslate"><span class="pre">hamiltonians()</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.molpro_input.job_types"><code class="docutils literal notranslate"><span class="pre">job_types()</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.molpro_input.local_orbital_types"><code class="docutils literal notranslate"><span class="pre">local_orbital_types()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="#pymolpro.molpro_input.number_of_symmetries"><code class="docutils literal notranslate"><span class="pre">number_of_symmetries()</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.molpro_input.orientation_options"><code class="docutils literal notranslate"><span class="pre">orientation_options()</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.molpro_input.procedures_registry"><code class="docutils literal notranslate"><span class="pre">procedures_registry()</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.molpro_input.supported_methods"><code class="docutils literal notranslate"><span class="pre">supported_methods()</span></code></a></li>
@@ -1460,6 +1461,23 @@ Defaults to same directory as current project.</p></li>
 <dd></dd></dl>
 
 <dl class="py method">
+<dt class="sig sig-object py" id="pymolpro.Project.point_group">
+<span class="sig-name descname"><span class="pre">point_group</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">preamble</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'//'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">instance</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">-1</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="headerlink" href="#pymolpro.Project.point_group" title="Link to this definition"></a></dt>
+<dd><p>Obtain the point group that Molpro used, from the job output</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>preamble</strong> – Prepend this to the xpath search expression to locate the symmetry element</p></li>
+<li><p><strong>instance</strong> – In the case of multiple occurrences in the output stream, which one</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>The name of the point group, eg C2v, or None if the output does not have one</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="pymolpro.Project.procedures_registry">
 <span class="sig-name descname"><span class="pre">procedures_registry</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#pymolpro.Project.procedures_registry" title="Link to this definition"></a></dt>
 <dd><p>Get the procedures registry from the Molpro pointed to in the local backend</p>
@@ -2273,6 +2291,21 @@ KeyError is raised.</p>
 <dt class="sig sig-object py" id="pymolpro.molpro_input.local_orbital_types">
 <span class="sig-prename descclassname"><span class="pre">pymolpro.molpro_input.</span></span><span class="sig-name descname"><span class="pre">local_orbital_types</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#pymolpro.molpro_input.local_orbital_types" title="Link to this definition"></a></dt>
 <dd><p>Return a dictionary containing the supported local orbital types.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="pymolpro.molpro_input.number_of_symmetries">
+<span class="sig-prename descclassname"><span class="pre">pymolpro.molpro_input.</span></span><span class="sig-name descname"><span class="pre">number_of_symmetries</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">point_group</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="headerlink" href="#pymolpro.molpro_input.number_of_symmetries" title="Link to this definition"></a></dt>
+<dd><p>The number of irreducible representations, and so of orbital symmetries, of the point group that Molpro
+uses, as reported in its output.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>point_group</strong> – The name of the point group, eg C2v. Case is ignored.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>The number of irreducible representations, or None if the point group is not recognised.</p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py function">
