@@ -980,6 +980,19 @@ class InputSpecification(UserDict):
         return _input.rstrip('\n') + '\n'
 
     _reference_symmetry = 1  #: the symmetry of the reference state, while states are being extracted
+    #: Whether the states are written with program-specific options and directives, such as {cc2,states=[4.1]}, and
+    #: not with the system variables. Only set temporarily, by _molpro_input_explicit_states().
+    _states_explicit = False
+
+    def _molpro_input_explicit_states(self) -> str:
+        r"""The input, with the states written, where that is possible, as program-specific options and directives,
+        and not as system variables. This is the form in which the user may have written the states in the first
+        place."""
+        self._states_explicit = True
+        try:
+            return self.molpro_input()
+        finally:
+            self._states_explicit = False
 
     def _extract_spaces(self, variables: dict):
         r"""
@@ -1598,7 +1611,7 @@ class InputSpecification(UserDict):
         states = self.get('states')
         if isinstance(states, dict):
             states = [states]
-        if not states:
+        if not states or self._states_explicit:
             return None
         kinds = self._state_step_kinds()
         if len(kinds) != 1:
@@ -2005,8 +2018,14 @@ def canonicalise(input):
 
 
 def equivalent(input1, input2, debug=False):
-    if isinstance(input1, InputSpecification): return equivalent(input1.molpro_input(), input2, debug)
-    if isinstance(input2, InputSpecification): return equivalent(input1, input2.molpro_input(), debug)
+    # states can be written either with variables or with program-specific options and directives, and either
+    # is equivalent to the specification
+    if isinstance(input1, InputSpecification):
+        return equivalent(input1.molpro_input(), input2, debug) or (
+                'states' in input1 and equivalent(input1._molpro_input_explicit_states(), input2, debug))
+    if isinstance(input2, InputSpecification):
+        return equivalent(input1, input2.molpro_input(), debug) or (
+                'states' in input2 and equivalent(input1, input2._molpro_input_explicit_states(), debug))
     if debug:
         _logger.debug('equivalent: input1=', input1)
         _logger.debug('equivalent: input2=', input2)
