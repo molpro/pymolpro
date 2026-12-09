@@ -632,6 +632,23 @@ def test_spaces(methods):
             InputSpecification(specification={'geometry': 'he', 'spaces': bad}).validate()
 
 
+def test_states_written_explicitly_are_equivalent(methods):
+    # the input is equivalent to its specification whether the states are written with variables or with options
+    for text, states in [
+        ('geometry={o;h,o,2;h,o,2,h,104}\nbasis=cc-pV(D+d)Z-PP\n{df-rhf}\n{df-cc2,states=[4.1]}\n', [{'number': 5}]),
+        ('geometry={he}\n{hf}\n{ccsd\neom,-2.1}\n', [{'number': 2}]),
+        ('geometry={Ne}\n{uks,pbe0}\n{tddft,states=[-1.1,-1.2]}\n', [{'number': 2}, {'symmetry': 2}]),
+    ]:
+        spec = InputSpecification(text)
+        assert spec['states'] == states
+        assert spec.molpro_input() != text  # written with variables
+        assert equivalent(text, spec) and equivalent(spec, text)
+        assert not equivalent(text + '{ccsd}\n', spec)
+    # a state specification that is not equivalent
+    spec = InputSpecification('geometry={he}\n{hf}\n{ccsd\neom,-2.1}\n')
+    assert not equivalent('geometry={he}\n{hf}\n{ccsd\neom,-3.1}\n', spec)
+
+
 def test_simple_variables_give_no_states(methods):
     methods.extend(['MULTI', 'CASSCF'])
     for text, expected in [('set,spin=[2]\n', {'spin': 2}), ('set,spin=[2]\nset,symmetry=[1]\n', {'spin': 2}),
