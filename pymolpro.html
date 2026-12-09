@@ -6,14 +6,14 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pymolpro package &mdash; pymolpro 1.22.4 documentation</title>
+  <title>pymolpro package &mdash; pymolpro 1.22.5 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
 
   
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=35b57be2"></script>
+      <script src="_static/documentation_options.js?v=91cdfffb"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
@@ -2111,8 +2111,10 @@ or the hamiltonian is not relativistic.</p>
 <dl class="py property">
 <dt class="sig sig-object py" id="pymolpro.molpro_input.InputSpecification.gridacc">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">gridacc</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><a class="headerlink" href="#pymolpro.molpro_input.InputSpecification.gridacc" title="Link to this definition"></a></dt>
-<dd><p>For a Kohn-Sham calculation, the global level of accuracy of the integration grid, the gridacc option, in
-lower case; the default accuracy if it is not given. None if the method is not Kohn-Sham.</p>
+<dd><p>For a Kohn-Sham calculation, the global level of accuracy of the integration grid, in lower case; the default
+accuracy if it is not given. None if the method is not Kohn-Sham.</p>
+<p>It is written as {grid,gridacc=…} before the methods, so that the ground and excited states of the
+calculation use the same grid. For compatibility, a gridacc option on the Kohn-Sham command is also read.</p>
 </dd></dl>
 
 <dl class="py method">
