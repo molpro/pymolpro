@@ -842,29 +842,45 @@ def test_density_fitted_hf_and_ks_are_not_doubled(methods):
 
 def test_gridacc(methods):
     spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{rks,pbe}\n')
-    assert spec.gridacc == 'medium' and spec.density_functional == 'PBE'
+    assert spec.gridacc == 'medium' and spec.density_functional == 'PBE' and 'gridacc' not in spec
     spec.gridacc = 'high'
-    assert spec['method'] == ['rks,pbe,gridacc=high'] or spec['method'] == 'rks,pbe,gridacc=high'
-    assert '{rks,pbe,gridacc=high}' in spec.molpro_input()
+    assert spec['gridacc'] == 'high' and spec['method'] in ('rks,pbe', ['rks,pbe'])
+    text = spec.molpro_input()
+    assert text.endswith('{grid,gridacc=high}\n{rks,pbe}\n')
     assert spec.gridacc == 'high' and spec.density_functional == 'PBE'
-    reread = InputSpecification(spec.molpro_input())
-    assert reread.gridacc == 'high' and equivalent(spec.molpro_input(), reread)
+    spec.validate()
+    reread = InputSpecification(text)
+    assert reread.gridacc == 'high' and reread['gridacc'] == 'high' and equivalent(text, reread)
+    assert reread.molpro_input() == text
     spec.gridacc = 'veryhigh'  # replaces
     assert spec.molpro_input().count('gridacc') == 1 and spec.gridacc == 'veryhigh'
     spec.gridacc = 'medium'  # the default is not written
-    assert 'gridacc' not in spec.molpro_input() and spec.gridacc == 'medium'
-    # no functional given: the option is not mistaken for one, and setting one keeps the option
+    assert 'gridacc' not in spec.molpro_input() and 'gridacc' not in spec and spec.gridacc == 'medium'
+    # the same grid for ground and excited states, with density fitting
+    text = 'geometry={he}\nbasis=cc-pvdz\n{grid,gridacc=veryhigh}\n{df-rks,pbe0}\n{df-tddft}\n'
+    spec = InputSpecification(text)
+    assert spec['gridacc'] == 'veryhigh' and spec.gridacc == 'veryhigh' and spec['density_fitting']
+    assert spec['method'] == ['rks,pbe0', 'tddft'] and equivalent(text, spec)
+    spec.gridacc = 'low'
+    assert spec.molpro_input().endswith('{grid,gridacc=low}\n{df-rks,pbe0}\n{df-tddft}\n')
+    # with states, the grid comes before the set commands, and such input is equivalent to its specification
+    text = 'geometry={he}\nbasis=cc-pvdz\n{grid,gridacc=high}\nset,symmetry=[1,1]\n{df-rks,pbe0}\n{df-tddft}\n'
+    spec = InputSpecification(text)
+    assert spec['gridacc'] == 'high' and spec['states'] == [{'number': 2}] and spec['method'] == ['rks,pbe0']
+    assert spec.molpro_input() == text and equivalent(text, spec)
+    spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{grid,gridacc=high}\nset,symmetry=[1,1];df-rks,pbe0;df-tddft')
+    assert spec.molpro_input() == text and equivalent(text, spec)
+    # no functional given: the option is not mistaken for one
     spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{uks,gridacc=low}\n')
     assert spec.gridacc == 'low' and spec.density_functional == 'LDA'
-    spec.density_functional = 'B3LYP'
-    assert '{uks,B3LYP,gridacc=low}' in spec.molpro_input()
-    # density fitting, and other steps after the Kohn-Sham one
-    spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{df-rks,pbe,gridacc=high}\n{tddft}\n')
-    assert spec.gridacc == 'high' and spec['density_fitting']
-    spec.gridacc = 'low'
-    assert '{df-rks,pbe,gridacc=low}' in spec.molpro_input()
+    # a gridacc option on the Kohn-Sham command is still read, and replaced by the global setting
+    spec.gridacc = 'high'
+    assert spec.molpro_input().endswith('{grid,gridacc=high}\n{uks}\n')
     # not a Kohn-Sham calculation
     spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{rhf}\n')
     assert spec.gridacc is None
     spec.gridacc = 'high'
     assert 'gridacc' not in spec.molpro_input()
+    # other grid options are not understood, so the input does not round-trip
+    text = 'geometry={he}\nbasis=cc-pvdz\n{grid,gridacc=high,other=1}\n{rks,pbe}\n'
+    assert not equivalent(text, InputSpecification(text))

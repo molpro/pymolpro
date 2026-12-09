@@ -738,6 +738,9 @@ class InputSpecification(UserDict):
 
             elif command == 'core':
                 self['core_correlation'] = (line + ',').split(',')[1].lower()
+            elif command == 'grid' and re.fullmatch(
+                    r' *grid *, *gridacc *= *(low|medium|high|veryhigh) *}?', line, flags=re.IGNORECASE):
+                self['gridacc'] = line.split('=')[1].strip(' }').lower()
             elif command in [re.sub(r'[,;].*$', '', v[0]) for v in _default_job_type_commands.values() if v]:
                 methods_still_possible = False
                 if command[:4] == 'freq' and self['job_type'] == 'OPT':
@@ -899,6 +902,9 @@ class InputSpecification(UserDict):
                 _input += 'dkho=101\n'
             else:
                 _input += 'dkho=' + (self['hamiltonian'][2:] if len(self['hamiltonian']) > 2 else '2') + '\n'
+
+        if 'gridacc' in self:  # global, so before the set commands and the methods
+            _input += '{grid,gridacc=' + self['gridacc'] + '}\n'
 
         simple_state = self._simple_state_charge_spin()
         if 'charge' in simple_state or 'charge' in self:
@@ -1867,11 +1873,16 @@ class InputSpecification(UserDict):
 
     @property
     def gridacc(self) -> str | None:
-        """For a Kohn-Sham calculation, the global level of accuracy of the integration grid, the gridacc option, in
-        lower case; the default accuracy if it is not given. None if the method is not Kohn-Sham."""
+        """For a Kohn-Sham calculation, the global level of accuracy of the integration grid, in lower case; the default
+        accuracy if it is not given. None if the method is not Kohn-Sham.
+
+        It is written as {grid,gridacc=...} before the methods, so that the ground and excited states of the
+        calculation use the same grid. For compatibility, a gridacc option on the Kohn-Sham command is also read."""
         js = self._kohn_sham_step()
         if js is None:
             return None
+        if 'gridacc' in self:
+            return self['gridacc']
         for option in js.options:
             match = re.fullmatch(r' *gridacc *= *(\w+) *', option, re.IGNORECASE)
             if match:
@@ -1880,18 +1891,21 @@ class InputSpecification(UserDict):
 
     @gridacc.setter
     def gridacc(self, accuracy):
-        """Set the gridacc option of the Kohn-Sham step. The default accuracy, or None, removes it, since it is what
-        Molpro does without it."""
+        """Set the global grid accuracy. The default accuracy, or None, removes it, since it is what Molpro does
+        without it. Any gridacc option on the Kohn-Sham command is removed, since the setting is made globally. Does
+        nothing if the method is not Kohn-Sham."""
         js = self._kohn_sham_step()
         if js is None:
             return
-        options = [o for o in js.options if not re.fullmatch(r' *gridacc *=.*', o, re.IGNORECASE)]
+        if any(re.fullmatch(r' *gridacc *=.*', o, re.IGNORECASE) for o in js.options):
+            js.options = [o for o in js.options if not re.fullmatch(r' *gridacc *=.*', o, re.IGNORECASE)]
+            methods = self['method'] if type(self['method']) is list else [self['method']]
+            methods[0] = js.dump().replace('{', '').replace('}', '')
+            self['method'] = methods if len(methods) > 1 else methods[0]
         if accuracy and str(accuracy).lower() != self.default_grid_accuracy:
-            options.append('gridacc=' + str(accuracy).lower())
-        js.options = options
-        methods = self['method'] if type(self['method']) is list else [self['method']]
-        methods[0] = js.dump().replace('{', '').replace('}', '')
-        self['method'] = methods if len(methods) > 1 else methods[0]
+            self['gridacc'] = str(accuracy).lower()
+        else:
+            self.pop('gridacc', None)
 
     def _kohn_sham_step(self) -> 'JobStep | None':
         """The first method step, if it is a Kohn-Sham step"""

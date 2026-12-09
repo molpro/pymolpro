@@ -139,6 +139,10 @@
       "type": "string",
       "description": "Specification of core correlation"
     },
+    "gridacc": {
+      "enum": ["low", "medium", "high", "veryhigh"],
+      "description": "Global accuracy of the integration grid of Kohn-Sham calculations, written as {grid,gridacc=...} before the methods, so that ground and excited states use the same grid"
+    },
     "spin": {
       "type": "integer",
       "description": "Spin multiplicity minus 1, ie twice the spin quantum number"
