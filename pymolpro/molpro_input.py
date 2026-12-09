@@ -778,6 +778,8 @@ class InputSpecification(UserDict):
                 # method_options_ = _split_comma(method_options.strip(', \n'))
                 # if method_options_ and method_options_[-1] == '': method_options_ = method_options_[:-2]
                 # print('method_options_',method_options_)
+                if command[:3] == 'df-':  # density_fitting records the prefix, which would otherwise be written twice
+                    line = re.sub('^df-', '', line, flags=re.IGNORECASE)
                 step = JobStep(line.replace(command, method_).replace('}', '').lower())
                 # step['command'] = method_
                 # if method_options_:

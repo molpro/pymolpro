@@ -828,3 +828,13 @@ def test_number_of_symmetries():
     assert [number_of_symmetries(g) for g in ['C1', 'Cs', 'Ci', 'C2', 'C2v', 'C2h', 'D2', 'D2h']] == [1, 2, 2, 2, 4, 4, 4, 8]
     assert number_of_symmetries('c2V') == 4
     assert number_of_symmetries('Td') is None and number_of_symmetries(None) is None
+
+
+def test_density_fitted_hf_and_ks_are_not_doubled(methods):
+    for text, method in [('{df-hf}', ['hf']), ('{DF-HF}', ['hf']), ('{df-rhf}', ['rhf']), ('{df-ks,pbe}', ['ks,pbe']),
+                         ('{df-hf}\n{df-cc2}', ['hf', 'cc2']), ('{df-hf}\n{df-ccsd}', ['hf', 'ccsd'])]:
+        spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n' + text + '\n')
+        assert spec['method'] == method and spec['density_fitting'], text
+        assert 'df-df-' not in spec.molpro_input() and 'df-' in spec.molpro_input(), text
+        reread = InputSpecification(spec.molpro_input())
+        assert reread['method'] == method and reread.molpro_input() == spec.molpro_input(), text
