@@ -838,3 +838,33 @@ def test_density_fitted_hf_and_ks_are_not_doubled(methods):
         assert 'df-df-' not in spec.molpro_input() and 'df-' in spec.molpro_input(), text
         reread = InputSpecification(spec.molpro_input())
         assert reread['method'] == method and reread.molpro_input() == spec.molpro_input(), text
+
+
+def test_gridacc(methods):
+    spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{rks,pbe}\n')
+    assert spec.gridacc == 'medium' and spec.density_functional == 'PBE'
+    spec.gridacc = 'high'
+    assert spec['method'] == ['rks,pbe,gridacc=high'] or spec['method'] == 'rks,pbe,gridacc=high'
+    assert '{rks,pbe,gridacc=high}' in spec.molpro_input()
+    assert spec.gridacc == 'high' and spec.density_functional == 'PBE'
+    reread = InputSpecification(spec.molpro_input())
+    assert reread.gridacc == 'high' and equivalent(spec.molpro_input(), reread)
+    spec.gridacc = 'veryhigh'  # replaces
+    assert spec.molpro_input().count('gridacc') == 1 and spec.gridacc == 'veryhigh'
+    spec.gridacc = 'medium'  # the default is not written
+    assert 'gridacc' not in spec.molpro_input() and spec.gridacc == 'medium'
+    # no functional given: the option is not mistaken for one, and setting one keeps the option
+    spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{uks,gridacc=low}\n')
+    assert spec.gridacc == 'low' and spec.density_functional == 'LDA'
+    spec.density_functional = 'B3LYP'
+    assert '{uks,B3LYP,gridacc=low}' in spec.molpro_input()
+    # density fitting, and other steps after the Kohn-Sham one
+    spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{df-rks,pbe,gridacc=high}\n{tddft}\n')
+    assert spec.gridacc == 'high' and spec['density_fitting']
+    spec.gridacc = 'low'
+    assert '{df-rks,pbe,gridacc=low}' in spec.molpro_input()
+    # not a Kohn-Sham calculation
+    spec = InputSpecification('geometry={he}\nbasis=cc-pvdz\n{rhf}\n')
+    assert spec.gridacc is None
+    spec.gridacc = 'high'
+    assert 'gridacc' not in spec.molpro_input()
