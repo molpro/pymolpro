@@ -1840,7 +1840,7 @@ class InputSpecification(UserDict):
         js = JobStep(methods[0])
         if js.command not in ['ks', 'rks', 'uks']:
             return None
-        if not js.options:
+        if not js.options or '=' in js.options[0]:  # no functional, only options such as gridacc=high
             return self._last_density_functional
         self._last_density_functional = js.options[0].upper()
         return js.options[0].upper()
@@ -1859,6 +1859,47 @@ class InputSpecification(UserDict):
             js.options = [density_functional] + js.options
         methods[0] = js.dump().replace('{', '').replace('}', '')
         self['method'] = methods if len(methods) > 1 else methods[0]
+
+    #: The levels of accuracy of the integration grid of a Kohn-Sham calculation, the values of the gridacc option
+    grid_accuracies = ['low', 'medium', 'high', 'veryhigh']
+    #: The accuracy of the grid if the gridacc option is not given
+    default_grid_accuracy = 'medium'
+
+    @property
+    def gridacc(self) -> str | None:
+        """For a Kohn-Sham calculation, the global level of accuracy of the integration grid, the gridacc option, in
+        lower case; the default accuracy if it is not given. None if the method is not Kohn-Sham."""
+        js = self._kohn_sham_step()
+        if js is None:
+            return None
+        for option in js.options:
+            match = re.fullmatch(r' *gridacc *= *(\w+) *', option, re.IGNORECASE)
+            if match:
+                return match.group(1).lower()
+        return self.default_grid_accuracy
+
+    @gridacc.setter
+    def gridacc(self, accuracy):
+        """Set the gridacc option of the Kohn-Sham step. The default accuracy, or None, removes it, since it is what
+        Molpro does without it."""
+        js = self._kohn_sham_step()
+        if js is None:
+            return
+        options = [o for o in js.options if not re.fullmatch(r' *gridacc *=.*', o, re.IGNORECASE)]
+        if accuracy and str(accuracy).lower() != self.default_grid_accuracy:
+            options.append('gridacc=' + str(accuracy).lower())
+        js.options = options
+        methods = self['method'] if type(self['method']) is list else [self['method']]
+        methods[0] = js.dump().replace('{', '').replace('}', '')
+        self['method'] = methods if len(methods) > 1 else methods[0]
+
+    def _kohn_sham_step(self) -> 'JobStep | None':
+        """The first method step, if it is a Kohn-Sham step"""
+        if 'method' not in self or not self['method']:
+            return None
+        methods = self['method'] if type(self['method']) is list else [self['method']]
+        js = JobStep(methods[0])
+        return js if js.command in ['ks', 'rks', 'uks'] else None
 
     @property
     def open_shell_electrons(self) -> int:
