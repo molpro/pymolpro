@@ -182,7 +182,7 @@
     "spaces": {
       "description": "Orbital spaces, as the number of orbitals of each symmetry (up to 8, depending on the symmetry of the molecule). Each is written as the corresponding set,key=[...] variable.",
       "type": "object",
-      "propertyNames": {"enum": ["frozen", "core", "closed", "occ"]},
+      "propertyNames": {"enum": ["frozen", "core", "closed", "occ", "mcclosed", "mcocc"]},
       "additionalProperties": {
         "type": "array",
         "items": {"type": "integer", "minimum": 0},

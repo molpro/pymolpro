@@ -15,7 +15,7 @@ class TestMolproInput(unittest.TestCase):
 
 @pytest.fixture
 def methods():
-    molpro_input._supported_methods = ['RHF', 'CCSD', 'RKS', 'CASSCF', 'MRCI', 'UHF', 'UKS', 'OCC', 'OPTG',
+    molpro_input._supported_methods = ['RHF', 'CCSD', 'RKS', 'CASSCF', 'MCSCF', 'MRCI', 'CASPT2', 'UHF', 'UKS', 'OCC', 'OPTG',
                                        'FREQUENCIES', 'THERMO']
     return molpro_input._supported_methods
     # yield supported_methods
@@ -72,7 +72,7 @@ def test_create_input(methods):
         'geometry={H};uks,b3lyp',
         'geometry={H};rks,b3lyp',
         'geometry={H};ks,b3lyp',
-        'geometry={H};ccsd,option1,option2=thing,,',
+        'geometry={H};rhf;ccsd,option1,option2=thing,,',
         'geometry={H};ks,b3lyp,option1,option2,,',
         # 'geometry={F;H,F,1.7};basis\ndefault=cc-pvtz\nBe=svp\nend\nrhf;ccsd'
         'geometry={F;H,F,1.732};basis=6-31G*;;proc ansatz;{ks,B3LYP};endproc; {optg,savexyz=optimised.xyz,proc=ansatz};{frequencies,proc=ansatz;thermo}',
@@ -884,3 +884,77 @@ def test_gridacc(methods):
     # other grid options are not understood, so the input does not round-trip
     text = 'geometry={he}\nbasis=cc-pvdz\n{grid,gridacc=high,other=1}\n{rks,pbe}\n'
     assert not equivalent(text, InputSpecification(text))
+
+
+def test_multireference_steps(methods):
+    spec = InputSpecification()
+    spec['geometry'] = '{O;H,O,1;H,O,1,H,104}'
+    spec['method'] = ['HF', 'MRCI']
+    spec['states'] = [{'symmetry': 1, 'number': 2}, {'symmetry': 2, 'spin': 2}]
+    spec['spaces'] = {'mcclosed': [1], 'mcocc': [4, 1, 2], 'occ': [5, 1, 2]}
+    text = spec.molpro_input()
+    assert 'set,mcclosed=[1]\nset,mcocc=[4,1,2]' in text or 'set,mcocc=[4,1,2]' in text
+    assert 'set,occ=[5,1,2]' in text
+    assert '{HF}\n{mcscf}\n' in text
+    assert '{MRCI\nwf,charge=0,symmetry=1,spin=0\nstate,2}' in text
+    assert '{MRCI\nwf,charge=0,symmetry=2,spin=2\nstate,1}' in text
+
+
+def test_multireference_default_state(methods):
+    spec = InputSpecification()
+    spec['geometry'] = '{O;H,O,1;H,O,1,H,104}'
+    spec['method'] = ['HF', 'MRCI']
+    text = spec.molpro_input()
+    assert '{HF}\n{mcscf}\n{MRCI}' in text
+    assert 'wf,' not in text and 'state,' not in text
+
+
+def test_multireference_roundtrip(methods):
+    for states in [None, [{'symmetry': 1, 'number': 2}, {'symmetry': 2, 'spin': 2}]]:
+        spec = InputSpecification()
+        spec['geometry'] = '{O;H,O,1;H,O,1,H,104}'
+        spec['method'] = ['mrci']
+        if states:
+            spec['states'] = states
+        text = spec.molpro_input()
+        parsed = InputSpecification(text)
+        assert parsed['method'] == ['mrci'], parsed['method']
+        assert InputSpecification(parsed.molpro_input()) == parsed
+
+
+def test_reference_is_implied_by_post_hartree_fock_method(methods):
+    text = 'geometry={he}\nbasis=cc-pvdz\n{rhf}\n{ccsd}\n'
+    spec = InputSpecification(text)
+    assert spec['method'] == ['ccsd']
+    assert spec.method == 'ccsd'
+    assert spec.molpro_input().endswith('{rhf}\n{ccsd}\n')
+    assert InputSpecification(spec.molpro_input()) == spec
+    # a reference that is not a bare rhf is kept
+    assert InputSpecification('geometry={he}\nbasis=cc-pvdz\n{uhf}\n{ccsd}\n')['method'] == ['uhf', 'ccsd']
+    assert InputSpecification('geometry={he}\nbasis=cc-pvdz\n{rhf,maxit=5}\n{ccsd}\n')['method'][0] == 'rhf,maxit=5'
+
+
+def test_implied_job_steps(methods):
+    text = 'geometry={he}\nbasis=cc-pvdz\n{df-rhf}\n{df-mcscf}\n{df-caspt2}\n'
+    spec = InputSpecification(text)
+    assert spec['method'] == ['caspt2']
+    assert [step.command for step in spec.job_steps] == ['rhf', 'mcscf', 'caspt2']
+    for index, option in enumerate(['maxit=5', 'maxit=6', 'maxit=7']):
+        step = spec.job_steps[index]
+        step.options = step.options + [option]
+        spec.set_job_step(step, index)
+    assert spec['method'] == ['rhf,maxit=5', 'mcscf,maxit=6', 'caspt2,maxit=7']
+    assert [step.options for step in spec.job_steps] == [['maxit=5'], ['maxit=6'], ['maxit=7']]
+    assert InputSpecification(spec.molpro_input())['method'] == spec['method']
+    # a step that is given options is no longer implied, but the others still are
+    spec = InputSpecification(text)
+    step = spec.job_steps[1]
+    step.options = ['maxit=6']
+    spec.set_job_step(step, 1)
+    assert spec['method'] == ['rhf', 'mcscf,maxit=6', 'caspt2']
+    spec = InputSpecification(text)
+    step = spec.job_steps[0]
+    step.options = ['maxit=5']
+    spec.set_job_step(step, 0)
+    assert spec['method'] == ['rhf,maxit=5', 'caspt2']
+    assert spec.molpro_input().count('mcscf') == 1

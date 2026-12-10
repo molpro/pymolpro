@@ -218,10 +218,37 @@ def _multiconfigurational_command(step: str) -> bool:
     return re.split(r'[,;\n]', step.strip().lstrip('{'))[0].strip().lower() in _multiconfigurational_commands
 
 
+#: Multireference methods, which follow an MCSCF calculation, with a separate step for each state
+_multireference_methods = ['mrci', 'nevpt2', 'caspt2']
+
+
+def _multireference_command(step: str, generated: bool = False) -> bool:
+    """Whether a method step is a multireference (mrci, nevpt2, caspt2) step that is to be repeated for each state.
+    That is so if it has no wf directive, or if generated is true and its only directives are wf and state, which
+    are those that are generated from the 'states' field."""
+    js = JobStep(step.strip().lstrip('{').rstrip('}'))
+    if re.sub('^(df-|pno-)', '', js.command.strip().lower()) not in _multireference_methods:
+        return False
+    if generated:
+        return all(re.match(' *(wf|state) *,', d, re.IGNORECASE) for d in js.directives)
+    return not any(re.match(' *wf *,', d, re.IGNORECASE) for d in js.directives)
+
+
+#: Methods that need orbitals from a preceding Hartree-Fock step, which is written for them if it is not specified
+_reference_dependent_methods = ['ccsd', 'ccsd(t)', 'mp2', 'mp3', 'mp4', 'cisd', 'qcisd', 'qcisd(t)', 'bccd', 'bccd(t)',
+                                'cc2', 'eom-ccsd', 'mrci', 'nevpt2', 'caspt2']
+
+
+def _reference_dependent_command(step: str) -> bool:
+    """Whether a method step is one that needs a preceding Hartree-Fock step"""
+    js = JobStep(step.strip().lstrip('{').rstrip('}'))
+    return re.sub('^(df-|pno-|ldf-)', '', js.command.strip().lower()) in _reference_dependent_methods
+
+
 _eom_ccsd_method = 'eom-ccsd'
 
 #: The orbital spaces that can be defined in the 'spaces' field
-_space_keys = ['frozen', 'core', 'closed', 'occ']
+_space_keys = ['frozen', 'core', 'closed', 'occ', 'mcclosed', 'mcocc']
 
 #: Response methods that are not in the Molpro registry, but which the reader recognises as method steps, so that
 #: the states specified in them can be read into the 'states' field. They are not offered as supported_methods().
@@ -439,19 +466,46 @@ class InputSpecification(UserDict):
         if methods[0].lower().split(',')[0] not in ['hf', 'rhf', 'uhf', 'ks', 'rks', 'uks', 'avas']:
             self['method'] = ['hf' if methods[0].lower()[0] != 'u' else 'uhf'] + methods
 
+    def _method_steps(self) -> list[str]:
+        r"""
+        The method steps as they are written in the input, which includes the steps that are implied by the
+        'method' field: the Hartree-Fock reference before a method that needs one, and the mcscf step before a
+        multireference method.
+        """
+        methods = self.with_defaults.get('method', [])
+        steps = [methods] if isinstance(methods, str) else list(methods)
+        if steps and _reference_dependent_command(steps[0]):
+            steps = ['rhf'] + steps
+        generated = bool(self.get('states'))
+        if not any(_multiconfigurational_command(step) for step in steps):
+            for index, step in enumerate(steps):
+                if _multireference_command(step, generated):
+                    steps.insert(index, 'mcscf')
+                    break
+        return steps
+
+    @staticmethod
+    def _without_implied_steps(steps: list[str]) -> list[str]:
+        r"""The inverse of _method_steps: remove the bare steps that are implied by the step that follows."""
+        steps = list(steps)
+        for index in range(len(steps) - 2, -1, -1):
+            if steps[index].strip().lower() == 'mcscf' and _multireference_command(steps[index + 1]):
+                del steps[index]
+        if len(steps) > 1 and steps[0].strip().lower() == 'rhf' and _reference_dependent_command(steps[1]):
+            del steps[0]
+        return steps
+
     @property
     def job_steps(self) -> list[JobStep]:
         r"""
-        Returns the job steps in this input
+        Returns the job steps in this input, including the method steps that are implied by the method, such as the
+        Hartree-Fock reference of a coupled-cluster method.
         """
         job_steps = []
         defaulted = self.with_defaults
         if 'method' in defaulted:
-            if type(defaulted['method']) is list:
-                for method_step in defaulted['method']:
-                    job_steps.append(JobStep(method_step))
-            else:
-                job_steps.append(JobStep(defaulted['method']))
+            for method_step in self._method_steps():
+                job_steps.append(JobStep(method_step))
         for step in defaulted['job_type_commands'][defaulted['job_type']]:
             job_steps.append(JobStep(step))
         return job_steps
@@ -460,19 +514,19 @@ class InputSpecification(UserDict):
         r"""
         Replace one of the job steps, as numbered by :py:attr:`job_steps`.
 
-        The steps are the method steps first, followed by the commands belonging to the job type.
+        The steps are the method steps first, including those implied by the method, followed by the commands
+        belonging to the job type. A step that is implied stops being so once it has options or directives.
 
         :param job_step: The new step.
         :param index: The position of the step to replace, in the sequence given by :py:attr:`job_steps`.
         """
         defaulted = self.with_defaults
-        methods = defaulted['method']
-        methods = [methods] if isinstance(methods, str) else list(methods)
+        methods = self._method_steps()
         if index < 0 or index >= len(self.job_steps):
             raise IndexError('job step index ' + str(index) + ' out of range')
         if index < len(methods):
             methods[index] = job_step.dump(braces=False)
-            self['method'] = methods
+            self['method'] = self._without_implied_steps(methods)
         else:
             job_type = defaulted['job_type']
             commands = list(defaulted['job_type_commands'][job_type])
@@ -824,6 +878,8 @@ class InputSpecification(UserDict):
         #     self['precursor_methods'].pop()
         self._extract_states(variables)
         self._extract_spaces(variables)
+        self._collapse_multireference()
+        self._drop_default_reference()
         if variables:
             self['variables'] = variables
         if 'hamiltonian' not in self:
@@ -1540,9 +1596,16 @@ class InputSpecification(UserDict):
             return []  # spin and charge are specified through variables
         if isinstance(states, dict):
             states = [states]
-        nuclear_charge = self._nuclear_charge()
         directives = []
         for state in states:
+            directives += self._state_directives(state)
+        return directives
+
+    def _state_directives(self, state: dict) -> list[str]:
+        r"""The wf, state and weight directives for one item of the 'states' field."""
+        nuclear_charge = self._nuclear_charge()
+        directives = []
+        if True:
             charge = state.get('charge', self.get('charge', 0))
             spin = state.get('spin', self.get('spin'))
             if spin is None and nuclear_charge is not None:
@@ -1565,6 +1628,86 @@ class InputSpecification(UserDict):
                 directives.append('weight,' + ','.join(f'{w:g}' for w in state['weight']))
         return directives
 
+    def _drop_default_reference(self):
+        r"""
+        Remove a bare rhf step that precedes a method that needs a Hartree-Fock reference, since the reference
+        is implied by that method and is written again, as rhf, when the input is generated.
+        """
+        methods = self.get('method')
+        if isinstance(methods, list) and len(methods) > 1 and methods[0].strip().lower() == 'rhf' \
+                and _reference_dependent_command(methods[1]):
+            self['method'] = methods[1:]
+
+    def _collapse_multireference(self):
+        r"""
+        The inverse of _expand_multireference: replace the bare mcscf step and the multireference steps that follow it
+        by a single plain multireference step (mrci, nevpt2, caspt2), provided that expanding that step again
+        reproduces exactly what was there, so that nothing hand-written is lost.
+        """
+        methods = self.get('method')
+        if not isinstance(methods, list):
+            return
+        generated = bool(self.get('states'))
+        for i, step in enumerate(methods):
+            if step.strip().lower() != 'mcscf' or i + 1 >= len(methods) \
+                    or not _multireference_command(methods[i + 1], generated):
+                continue
+            head = methods[i + 1].split('\n')[0].strip().lower()
+            j = i + 1
+            while j < len(methods) and _multireference_command(methods[j], generated) \
+                    and methods[j].split('\n')[0].strip().lower() == head:
+                j += 1
+            candidate = methods[:i] + [methods[i + 1].split('\n')[0].strip()] + methods[j:]
+            if self._expand_multireference(candidate, False) == methods:
+                self['method'] = candidate
+            return
+
+    def _multireference_expandable(self, steps: list[str]) -> bool:
+        generated = bool(self.get('states'))
+        if not generated and any(_multiconfigurational_command(s) for s in steps):
+            return False  # written by hand, with its own MCSCF step
+        return any(_multireference_command(s, generated) for s in steps)
+
+    def _expand_multireference(self, steps: list[str], by_variables: bool) -> list[str]:
+        r"""
+        Replace each plain multireference step (mrci, nevpt2, caspt2) by an MCSCF step, which covers all the states,
+        followed by a multireference step for each item of the 'states' field, with explicit wf and state directives.
+        An MCSCF step that is already there is used, and multireference steps that have been generated from the
+        'states' field already are regenerated, so that the result is the same however many there are.
+        """
+        if not self._multireference_expandable(steps):
+            return steps
+        generated = bool(self.get('states'))
+        states = self.get('states') or [{}]
+        if isinstance(states, dict):
+            states = [states]
+        result = []
+        multi_done = any(_multiconfigurational_command(step) for step in steps)
+        for index, step in enumerate(steps):
+            if not _multireference_command(step, generated):
+                result.append(step)
+                continue
+            if index > 0 and _multireference_command(steps[index - 1], generated) and steps[index - 1].split(
+                    '\n')[0].strip().lstrip('{').lower() == step.split('\n')[0].strip().lstrip('{').lower():
+                continue  # one of a run of generated steps, which are all regenerated together
+            if not multi_done:
+                multi_done = True
+                result.append('mcscf')
+            if not self.get('states'):
+                result.append(step)  # the default state, which needs no wf or state directive
+                continue
+            js = JobStep(step.strip().lstrip('{').rstrip('}'))
+            for state in states:
+                number = state.get('number', 1)
+                directives = [('wf,charge=' + str(state.get('charge', self.get('charge', 0)))
+                               + ',symmetry=' + str(state.get('symmetry', 1))
+                               + ',spin=' + str(state.get('spin', self.get('spin', self.open_shell_electrons)))),
+                              'state,' + str(number)]
+                result.append('\n'.join([js.dump(braces=False).split('\n')[0]]
+                                        + ([] if generated else js.directives)
+                                        + directives))
+        return result
+
     def _input_from_basis(self, basis) -> str:
         _input = 'basis=' + basis['default']
         if 'elements' in basis:
@@ -1582,7 +1725,7 @@ class InputSpecification(UserDict):
             steps = defaulted.get(key, [])
             steps = [steps] if isinstance(steps, str) else steps
             for step in self._with_implied_response_step(steps) if key == 'method' else _expand_tddft(steps):
-                if _multiconfigurational_command(step):
+                if _multiconfigurational_command(step) or _multireference_command(step, bool(self.get('states'))):
                     kinds.add('multi')
                 elif _eom_ccsd_command(step):
                     kinds.add('eom')
@@ -1686,8 +1829,11 @@ class InputSpecification(UserDict):
         if type(method) is str:
             method = [method]
         method = self._with_implied_response_step(method) if implied else _expand_tddft(method)
+        if method and _reference_dependent_command(method[0]):
+            method = ['rhf'] + list(method)
         multiconfigurational_done = False
         by_variables = self._states_plan() is not None
+        method = self._expand_multireference(method, by_variables)
         if not by_variables:
             method = [expanded for step in method for tddft_step in self._tddft_steps(step)
                       for expanded in self._cc2_steps(tddft_step)]
