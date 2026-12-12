@@ -451,14 +451,14 @@ def test_states(methods):
     # states are written with variables
     written = spec.molpro_input()
     assert 'set,spin=[0,2]\nset,symmetry=[1,4]\nset,state=[3,1]\nset,weight=[1,1,0.5,1]\n' in written
-    assert '{multi\nocc,3,1,1}' in written
+    assert '{multi\nocc,3,1,1\ncpmcscf,grad,1.4}' in written
     assert InputSpecification(written)['states'] == spec['states']
     assert InputSpecification(written).molpro_input() == written
     # states that differ in charge need the program-specific wf directive
     spec = InputSpecification(specification={'geometry': 'n\nn,n,1.4', 'method': ['hf', 'multi'],
                                              'states': [{'charge': 1, 'spin': 1}, {'symmetry': 2}]})
     spec.validate()
-    assert '{multi\nwf,13,1,1\nwf,14,2,0}' in spec.molpro_input()
+    assert '{multi\nwf,13,1,1\nwf,14,2,0\ncpmcscf,grad,1.2}' in spec.molpro_input()
     assert InputSpecification(spec.molpro_input())['states'] == [{'charge': 1, 'symmetry': 1, 'spin': 1},
                                                                  {'symmetry': 2, 'spin': 0}]
 
@@ -958,3 +958,18 @@ def test_implied_job_steps(methods):
     spec.set_job_step(step, 0)
     assert spec['method'] == ['rhf,maxit=5', 'caspt2']
     assert spec.molpro_input().count('mcscf') == 1
+
+
+def test_cpmcscf_for_state_averaged_gradient(methods):
+    text = ('geometry={o;h,o,2;h,o,2,h,104}\nbasis=vdz\nproc ansatz\n{rhf}\n{mcscf}\nendproc\nansatz\n'
+            '{optg,proc=ansatz}\n')
+    spec = InputSpecification(text)
+    assert 'cpmcscf' not in spec.molpro_input()
+    spec['states'] = [{'symmetry': 1, 'number': 2}, {'symmetry': 2, 'number': 3}]
+    generated = spec.molpro_input()
+    assert '{mcscf\ncpmcscf,grad,3.2}\nendproc' in generated
+    reread = InputSpecification(generated)
+    assert 'epilogue' not in reread and reread['method'] == ['rhf', 'mcscf']
+    assert reread.molpro_input() == generated
+    spec['states'] = [{'symmetry': 1}]
+    assert 'cpmcscf' not in spec.molpro_input()

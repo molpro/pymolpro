@@ -260,6 +260,19 @@ def _cc2_command(step: str) -> bool:
     return re.split(r'[,;\n]', step.strip().lstrip('{'))[0].strip().lower() in ['cc2', 'df-cc2']
 
 
+def _cpmcscf_command(step: str) -> bool:
+    """Whether a method step is a cpmcscf gradient step."""
+    return re.split(r'[,;\n]', step.strip().lstrip('{'))[0].strip().lower() == 'cpmcscf'
+
+
+def _without_cpmcscf(step: str) -> str:
+    """A method step without any cpmcscf directive, which is generated from the 'states' field."""
+    if not _multiconfigurational_command(step):
+        return step
+    lines = step.strip().lstrip('{').rstrip('}').replace(';', '\n').split('\n')
+    return '\n'.join(line for line in lines if not re.match(r' *cpmcscf *,', line, re.IGNORECASE))
+
+
 def _eom_ccsd_command(step: str) -> bool:
     """Whether a method step is the pseudo-method eom-ccsd, which is written as a ccsd step with an eom directive."""
     return re.split(r'[,;\n]', step.strip().lstrip('{'))[0].strip().lower() == _eom_ccsd_method
@@ -876,6 +889,7 @@ class InputSpecification(UserDict):
         # if 'method' not in self and 'precursor_methods' in self:
         #     parse_method(self, self['precursor_methods'][-1])
         #     self['precursor_methods'].pop()
+        self._drop_cpmcscf()
         self._extract_states(variables)
         self._extract_spaces(variables)
         self._collapse_multireference()
@@ -1057,6 +1071,24 @@ class InputSpecification(UserDict):
             return self.molpro_input()
         finally:
             self._states_explicit = False
+
+    def _drop_cpmcscf(self):
+        r"""Remove the cpmcscf gradient steps, which are generated from the 'states' field."""
+        for key in ['method', 'geometry_method']:
+            if isinstance(self.get(key), list):
+                self[key] = [_without_cpmcscf(step) for step in self[key] if not _cpmcscf_command(step)]
+        if isinstance(self.get('epilogue'), list):  # a step after the last method is read as an epilogue
+            self['epilogue'] = [step for step in self['epilogue'] if not _cpmcscf_command(step)]
+            if not self['epilogue']:
+                del self['epilogue']
+
+    def _cpmcscf_step(self) -> str | None:
+        r"""The cpmcscf step that is needed for the gradient of a state-averaged MCSCF calculation, which asks for the
+        highest state of the last item of the 'states' field. None if there is only one state."""
+        if len(self._flat_states()) < 2:
+            return None
+        last = self['states'][-1] if isinstance(self['states'], list) else self['states']
+        return 'cpmcscf,grad,' + str(last.get('number', 1)) + '.' + str(last.get('symmetry', 1))
 
     def _extract_spaces(self, variables: dict):
         r"""
@@ -1681,6 +1713,8 @@ class InputSpecification(UserDict):
         states = self.get('states') or [{}]
         if isinstance(states, dict):
             states = [states]
+        reference_spin = self.open_shell_electrons
+        any_spin_needed = any(st.get('spin', self.get('spin', reference_spin)) != reference_spin for st in states)
         result = []
         multi_done = any(_multiconfigurational_command(step) for step in steps)
         for index, step in enumerate(steps):
@@ -1699,9 +1733,10 @@ class InputSpecification(UserDict):
             js = JobStep(step.strip().lstrip('{').rstrip('}'))
             for state in states:
                 number = state.get('number', 1)
+                spin = state.get('spin', self.get('spin', self.open_shell_electrons))
                 directives = [('wf,charge=' + str(state.get('charge', self.get('charge', 0)))
                                + ',symmetry=' + str(state.get('symmetry', 1))
-                               + ',spin=' + str(state.get('spin', self.get('spin', self.open_shell_electrons)))),
+                               + (',spin=' + str(spin) if any_spin_needed else '')),
                               'state,' + str(number)]
                 result.append('\n'.join([js.dump(braces=False).split('\n')[0]]
                                         + ([] if generated else js.directives)
@@ -1786,8 +1821,13 @@ class InputSpecification(UserDict):
                 if len(weight) != number:
                     return None
                 variables['weight'] += weight
+            if len(states) == 1 and variables['symmetry'] == [1] and variables['state'] == [1] \
+                    and variables['spin'] == [reference_spin] and 'weight' not in states[0]:
+                return {}  # just the default state, which needs nothing to be said, and cannot be read back
             if all(n == 1 for n in variables['state']):
                 del variables['state']
+            if all(m == reference_spin for m in variables['spin']):
+                del variables['spin']  # only needed if some state has a different spin
             if 'weight' in variables and all('weight' not in state for state in states):
                 del variables['weight']
             return {k: '[' + ','.join(f'{x:g}' if k == 'weight' else str(x) for x in v) + ']'
@@ -1828,11 +1868,13 @@ class InputSpecification(UserDict):
         _input = ''
         if type(method) is str:
             method = [method]
+        method = [_without_cpmcscf(step) for step in method if not _cpmcscf_command(step)]
         method = self._with_implied_response_step(method) if implied else _expand_tddft(method)
         if method and _reference_dependent_command(method[0]):
             method = ['rhf'] + list(method)
         multiconfigurational_done = False
         by_variables = self._states_plan() is not None
+        multireference = self._multireference_expandable(method)
         method = self._expand_multireference(method, by_variables)
         if not by_variables:
             method = [expanded for step in method for tddft_step in self._tddft_steps(step)
@@ -1840,7 +1882,7 @@ class InputSpecification(UserDict):
         for step in method:
             _input += '{'
             if 'density_fitting' in self and self['density_fitting'] and step.lower()[:4] != 'pno-' and \
-                    step.lower()[:4] != 'ldf-':
+                    step.lower()[:4] != 'ldf-' and step.lower().split('\n')[0].split(',')[0] != 'mrci':
                 _input += 'df-'
             _input += self._eom_ccsd_step(step, by_variables) if _eom_ccsd_command(step) else step
             if not by_variables and not multiconfigurational_done and _multiconfigurational_command(step):
@@ -1863,6 +1905,8 @@ class InputSpecification(UserDict):
                         if 'options' in directive:
                             for option in directive['options']:
                                 _input += ',' + str(option)
+            if not multireference and _multiconfigurational_command(step) and (cpmcscf := self._cpmcscf_step()):
+                _input += '\n' + cpmcscf  # the gradient of a state-averaged calculation
             _input += '}\n'
         return _input
 
