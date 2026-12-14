@@ -1023,6 +1023,9 @@ class InputSpecification(UserDict):
             _input += self.procname + '\n\n'
             for step in _job_type_commands:
                 _step = JobStep(step)
+                if _step.command.strip().lower() == 'optg' and self._tddft_numerical_gradient() \
+                        and not any(o.strip().lower() == 'numerical' for o in _step.options):
+                    _step.options.append('numerical')
                 if 'df-hf' not in step:
                     for option in _step.options:
                         if re.match(r'^proc=.*$', option):
@@ -1511,9 +1514,40 @@ class InputSpecification(UserDict):
             return [step]
         reference_spin = self._flat_states()[0][0]
         command = JobStep(step).command.strip()
-        return [','.join([command, 'states=[' + ','.join(str(n) + '.' + str(k) for k, n in sorted(irreps.items()))
-                          + ']'] + options + (['triplet'] if spin == reference_spin + 2 else []))
-                for spin, irreps in sorted(by_spin.items())]
+        exgrad = self._cc2_exgrad() if self.with_defaults['job_type'][:3] == 'OPT' else None
+        steps = [[command, 'states=[' + ','.join(str(n) + '.' + str(k) for k, n in sorted(irreps.items()))
+                  + ']'] + options + (['triplet'] if spin == reference_spin + 2 else [])
+                 for spin, irreps in sorted(by_spin.items())]
+        if exgrad is not None and not any(o.strip().lower().startswith('exgrad') for o in options):
+            steps[-1].append('exgrad=' + exgrad)
+        return [','.join(s) for s in steps]
+
+    def _tddft_entries(self) -> int:
+        r"""The number of entries in the 'states' field, if a Kohn-Sham method uses them for tddft, otherwise 0."""
+        states = self.get('states')
+        if not states or 'tddft' not in self._state_step_kinds():
+            return 0
+        return len(states) if isinstance(states, list) else 1
+
+    def _tddft_numerical_gradient(self) -> bool:
+        r"""Whether tddft excited states of more than one entry of the 'states' field need numerical gradients."""
+        return self._tddft_entries() > 1
+
+    def _tddft_analytic_gradient(self) -> bool:
+        r"""Whether the gradient of a tddft excited state, from a single entry of the 'states' field, is analytic."""
+        return self._tddft_entries() == 1 and self._cc2_exgrad() is not None
+
+    def _cc2_exgrad(self) -> str | None:
+        r"""The x.y of the exgrad option of cc2 for the gradient of the highest state in the 'states' field, as for
+        cpmcscf. y is the symmetry of the excitation, and x the number of the state among the excited states of
+        that symmetry, so that for y=1 it is the number of the state in the symmetry of the reference, minus 1.
+        None if there is no excited state."""
+        flat = self._flat_states()
+        if len(flat) < 2:
+            return None
+        spin, symmetry = flat[-1]
+        irrep = _symmetry_product(flat[0][1], symmetry)
+        return str(self._excitations_by_spin()[spin][irrep]) + '.' + str(irrep)
 
     def _eom_ccsd_step(self, step: str, bare: bool = False) -> str:
         r"""
@@ -1884,6 +1918,17 @@ class InputSpecification(UserDict):
             if 'density_fitting' in self and self['density_fitting'] and step.lower()[:4] != 'pno-' and \
                     step.lower()[:4] != 'ldf-' and step.lower().split('\n')[0].split(',')[0] != 'mrci':
                 _input += 'df-'
+            if by_variables and _cc2_command(step) and self.with_defaults['job_type'][:3] == 'OPT':
+                lines = step.split('\n')  # exgrad follows the states, so any that was read from the input is replaced
+                lines[0] = re.sub(r',\s*exgrad\s*=[^,;]*', '', lines[0], flags=re.IGNORECASE)
+                if exgrad := self._cc2_exgrad():
+                    lines[0] += ',exgrad=' + exgrad
+                step = '\n'.join(lines)
+            if _tddft_command(step) and self.with_defaults['job_type'][:3] == 'OPT' and self._tddft_analytic_gradient():
+                lines = step.split('\n')  # gradvec follows the states, so any that was read from the input is replaced
+                lines[0] = re.sub(r',\s*gradvec\s*=[^,;]*', '', lines[0], flags=re.IGNORECASE)
+                lines[0] += ',gradvec=' + self._cc2_exgrad().split('.')[0]
+                step = '\n'.join(lines)
             _input += self._eom_ccsd_step(step, by_variables) if _eom_ccsd_command(step) else step
             if not by_variables and not multiconfigurational_done and _multiconfigurational_command(step):
                 multiconfigurational_done = True
