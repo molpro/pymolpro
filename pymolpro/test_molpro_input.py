@@ -973,3 +973,30 @@ def test_cpmcscf_for_state_averaged_gradient(methods):
     assert reread.molpro_input() == generated
     spec['states'] = [{'symmetry': 1}]
     assert 'cpmcscf' not in spec.molpro_input()
+
+
+def test_cc2_exgrad_for_optimisation():
+    def cc2_line(job_type, states, method=('hf', 'cc2')):
+        spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': list(method),
+                                                 'job_type': job_type, 'states': states})
+        return [line for line in spec.molpro_input().split('\n') if 'cc2' in line]
+
+    assert cc2_line('OPT', [{'number': 3}]) == ['{cc2,exgrad=2.1}']  # the third state of symmetry 1 is the second excited
+    assert cc2_line('OPT', [{'number': 2}, {'number': 2, 'symmetry': 2}]) == ['{cc2,exgrad=2.2}']  # not decremented
+    assert cc2_line('OPT', [{'number': 1}]) == ['{cc2}']
+    assert cc2_line('SP', [{'number': 3}]) == ['{cc2}']
+    assert cc2_line('OPT', [{'number': 4}], ('hf', 'cc2,exgrad=2.1')) == ['{cc2,exgrad=3.1}']
+
+
+def test_tddft_gradient_options_for_optimisation():
+    def lines(job_type, states, method=('ks,pbe0',), density_fitting=False):
+        spec = InputSpecification(specification={'geometry': 'F\nH F 0.92', 'method': list(method), 'job_type': job_type,
+                                                 'states': states, 'density_fitting': density_fitting})
+        return [line for line in spec.molpro_input().split('\n') if 'tddft' in line or 'optg' in line]
+
+    assert lines('OPT', [{'number': 3}]) == ['{tddft,gradvec=2}', '{optg,savexyz=optimised.xyz,proc=ansatz}']
+    assert lines('OPT', [{'number': 3}], density_fitting=True)[0] == '{df-tddft,gradvec=2}'
+    assert lines('OPT', [{'number': 1}]) == ['{optg,savexyz=optimised.xyz,proc=ansatz}']
+    assert lines('SP', [{'number': 3}]) == ['{tddft}']
+    several = lines('OPT', [{'number': 2}, {'number': 2, 'symmetry': 2}])
+    assert 'gradvec' not in ''.join(several) and any('optg' in l and 'numerical' in l for l in several)
