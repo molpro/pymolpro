@@ -6,14 +6,14 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pymolpro package &mdash; pymolpro 1.22.8 documentation</title>
+  <title>pymolpro package &mdash; pymolpro 1.22.9 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
 
   
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=ea57524a"></script>
+      <script src="_static/documentation_options.js?v=4e2fd653"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
       <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
@@ -90,6 +90,8 @@
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="#module-pymolpro.grid">pymolpro.grid module</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#pymolpro.grid.cartesian_normfac"><code class="docutils literal notranslate"><span class="pre">cartesian_normfac()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="#pymolpro.grid.cartesian_powers"><code class="docutils literal notranslate"><span class="pre">cartesian_powers()</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.grid.construct_primitives"><code class="docutils literal notranslate"><span class="pre">construct_primitives()</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.grid.cubical_grid"><code class="docutils literal notranslate"><span class="pre">cubical_grid()</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#pymolpro.grid.cuboidal_grid"><code class="docutils literal notranslate"><span class="pre">cuboidal_grid()</span></code></a></li>
@@ -2730,8 +2732,30 @@ and compute reaction energies.</p>
 <section id="module-pymolpro.grid">
 <span id="pymolpro-grid-module"></span><h2>pymolpro.grid module<a class="headerlink" href="#module-pymolpro.grid" title="Link to this heading"></a></h2>
 <dl class="py function">
+<dt class="sig sig-object py" id="pymolpro.grid.cartesian_normfac">
+<span class="sig-prename descclassname"><span class="pre">pymolpro.grid.</span></span><span class="sig-name descname"><span class="pre">cartesian_normfac</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">powers</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#pymolpro.grid.cartesian_normfac" title="Link to this definition"></a></dt>
+<dd><p>Angular normalisation divisor for a Cartesian component: (2kx-1)!!(2ky-1)!!(2kz-1)!!</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="pymolpro.grid.cartesian_powers">
+<span class="sig-prename descclassname"><span class="pre">pymolpro.grid.</span></span><span class="sig-name descname"><span class="pre">cartesian_powers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">l</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#pymolpro.grid.cartesian_powers" title="Link to this definition"></a></dt>
+<dd><p>The powers (kx, ky, kz) of the Cartesian components of a shell of angular momentum l, in the order that Molpro
+uses. For l&lt;5 that is a special order; for l&gt;=5 it is lexical, with x descending, then y descending.
+Valid for any l.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>l</strong> – angular momentum</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>tuple of (kx, ky, kz) tuples</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="pymolpro.grid.construct_primitives">
-<span class="sig-prename descclassname"><span class="pre">pymolpro.grid.</span></span><span class="sig-name descname"><span class="pre">construct_primitives</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">alpha</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cartesianAngularQuantumNumbers</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">lqbase</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ncompc</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">normfac</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">points</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">primitivesc</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">relative_points_powers</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">spherical_values</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#pymolpro.grid.construct_primitives" title="Link to this definition"></a></dt>
+<span class="sig-prename descclassname"><span class="pre">pymolpro.grid.</span></span><span class="sig-name descname"><span class="pre">construct_primitives</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">alpha</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">lquant</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">primitivesc</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">relative_points_powers</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">spherical_values</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#pymolpro.grid.construct_primitives" title="Link to this definition"></a></dt>
 <dd></dd></dl>
 
 <dl class="py function">
