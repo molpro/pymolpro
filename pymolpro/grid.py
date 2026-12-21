@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+import functools
 import math
 import re
 
@@ -17,6 +18,47 @@ namespaces = {
     'xhtml': 'http://www.w3.org/1999/xhtml',
     'xlink': 'http://www.w3.org/1999/xlink'}
 
+_MOLPRO_LOW_L_COMPONENTS = ['',
+                            'x', 'y', 'z',
+                            'xx', 'yy', 'zz', 'xy', 'xz', 'yz',
+                            'xxx', 'yyy', 'zzz', 'xxy', 'xxz', 'xyy', 'yyz', 'xzz', 'yzz', 'xyz',
+                            'xxxx', 'yyyy', 'zzzz', 'xxxy', 'xxxz', 'xyyy', 'yyyz', 'xzzz', 'yzzz', 'xxyy', 'xxzz',
+                            'yyzz', 'xxyz', 'xyyz', 'xyzz']
+
+
+def _double_factorial(n):
+    result = 1
+    while n > 1:
+        result *= n
+        n -= 2
+    return result
+
+
+@functools.lru_cache(maxsize=None)
+def cartesian_powers(l: int):
+    """
+    The powers (kx, ky, kz) of the Cartesian components of a shell of angular momentum l, in the order that Molpro
+    uses. For l<5 that is a special order; for l>=5 it is lexical, with x descending, then y descending.
+    Valid for any l.
+
+    :param l: angular momentum
+    :return: tuple of (kx, ky, kz) tuples
+    """
+    if l < 5:
+        base = l * (l + 1) * (l + 2) // 6
+        return tuple(tuple(_MOLPRO_LOW_L_COMPONENTS[base + m].count(c) for c in 'xyz')
+                     for m in range((l + 1) * (l + 2) // 2))
+    return tuple((kx, ky, l - kx - ky) for kx in range(l, -1, -1) for ky in range(l - kx, -1, -1))
+
+
+def cartesian_normfac(powers):
+    """
+    Angular normalisation divisor for a Cartesian component: (2kx-1)!!(2ky-1)!!(2kz-1)!!
+    """
+    return _double_factorial(2 * powers[0] - 1) * _double_factorial(2 * powers[1] - 1) * _double_factorial(
+        2 * powers[2] - 1)
+
+
 def evaluateBasis(molecule, points):
     """
     Evaluate the orbital basis set on a grid
@@ -25,19 +67,6 @@ def evaluateBasis(molecule, points):
     :param points: numpy :,3 array
     :return: numpy :,: array, first index basis function, second index brid point
     """
-    cartesianAngularQuantumNumbers = np.array(
-        [[0, 1, 0, 0, 2, 0, 0, 1, 1, 0, 3, 0, 0, 2, 2, 1, 0, 1, 0, 1, 4, 0, 0, 3, 3, 1, 0, 1, 0, 2, 2, 0, 2, 1, 1, 5, 4,
-          4, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 6, 5, 5, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 2, 1, 1, 1,
-          1, 1, 1, 0, 0, 0, 0, 0, 0, 0],
-         [0, 0, 1, 0, 0, 2, 0, 1, 0, 1, 0, 3, 0, 1, 0, 2, 2, 0, 1, 1, 0, 4, 0, 1, 0, 3, 3, 0, 1, 2, 0, 2, 1, 2, 1, 0, 1,
-          0, 2, 1, 0, 3, 2, 1, 0, 4, 3, 2, 1, 0, 5, 4, 3, 2, 1, 0, 0, 1, 0, 2, 1, 0, 3, 2, 1, 0, 4, 3, 2, 1, 0, 5, 4, 3,
-          2, 1, 0, 6, 5, 4, 3, 2, 1, 0],
-         [0, 0, 0, 1, 0, 0, 2, 0, 1, 1, 0, 0, 3, 0, 1, 0, 1, 2, 2, 1, 0, 0, 4, 0, 1, 0, 1, 3, 3, 0, 2, 2, 1, 1, 2, 0, 0,
-          1, 0, 1, 2, 0, 1, 2, 3, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 5, 0, 0, 1, 0, 1, 2, 0, 1, 2, 3, 0, 1, 2, 3, 4, 0, 1, 2,
-          3, 4, 5, 0, 1, 2, 3, 4, 5, 6]])
-    normfac = np.array(
-        [1, 1, 1, 1, 3, 3, 3, 1, 1, 1, 15, 15, 15, 3, 3, 3, 3, 3, 3, 1, 105, 105, 105, 15, 15, 15, 15, 15, 15, 9, 9, 9,
-         1, 1, 1, 945, 105, 105, 45, 15, 45, 45, 9, 9, 45, 105, 15, 9, 15, 105, 945, 105, 45, 45, 105, 945])
     sphtran = []
     sphtran.append(np.array([[1]]))
     sphtran.append(np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]]))
@@ -92,8 +121,6 @@ def evaluateBasis(molecule, points):
             if item.isalnum():
                 basisGroup = basisSet.xpath('molpro-output:basisGroup[@id="' + item + '"]', namespaces=namespaces)[0]
                 lquant = int(basisGroup.get('minL'))
-                if lquant > 5:
-                    raise Exception("Sorry, I was too lazy to write this for i basis functions and higher")
                 if lquant != int(basisGroup.get('maxL')):
                     raise Exception("This program cannot handle multiple-angular momentum sets")
                 # print(basisGroup.get('id')+' '+basisGroup.get('minL')+' '+basisGroup.get('maxL')+' '+basisGroup.get('primitives')+' '+basisGroup.get('angular')+' '+basisGroup.get('contractions'))
@@ -103,7 +130,6 @@ def evaluateBasis(molecule, points):
                 # first evaluate all the primitives for this shell on the grid
                 ncompc = int(((lquant + 2) * (lquant + 1)) / 2)  # number of cartesian components
                 primitivesc = np.empty((ncompc, len(alpha), len(points)))
-                lqbase = (lquant * (lquant + 1) * (lquant + 2)) // 6
                 relative_points_powers = np.empty((lquant+1,len(points), 3))
                 relative_points_powers[0, :, :] = 1.0
                 for l in range(1, lquant + 1):
@@ -116,8 +142,7 @@ def evaluateBasis(molecule, points):
                 spherical_values = np.empty((len(alpha), len(points)))
                 for ia in range(len(alpha)):
                     spherical_values[ia, :] = spherical_norms[ia] * np.exp(-alpha[ia] * r2vec[:])
-                construct_primitives(alpha, cartesianAngularQuantumNumbers, lqbase, ncompc, normfac, points,
-                                     primitivesc, relative_points_powers, spherical_values)
+                construct_primitives(alpha, lquant, primitivesc, relative_points_powers, spherical_values)
                 #
                 # transformation to spherical harmonics
                 if molecule.xpath('molpro-output:orbitals', namespaces=namespaces)[0].get(
@@ -156,30 +181,12 @@ def evaluateBasis(molecule, points):
     return basisAtPoints  # end basis evaluation
 
 
-def construct_primitives(alpha, cartesianAngularQuantumNumbers,
-                         lqbase, ncompc, normfac, points,
-                         primitivesc,
-                         relative_points_powers,
-                         spherical_values):
-    for ia in range(len(alpha)):
-        for icomp in range(ncompc):
-            k = cartesianAngularQuantumNumbers[0, icomp + lqbase]
-            l = cartesianAngularQuantumNumbers[1, icomp + lqbase]
-            m = cartesianAngularQuantumNumbers[2, icomp + lqbase]
-            angfac = 1.0 / math.sqrt(normfac[icomp + lqbase])
-
+def construct_primitives(alpha, lquant, primitivesc, relative_points_powers, spherical_values):
+    for icomp, (k, l, m) in enumerate(cartesian_powers(lquant)):
+        angfac = 1.0 / math.sqrt(cartesian_normfac((k, l, m)))
+        for ia in range(len(alpha)):
             primitivesc[icomp, ia, :] = spherical_values[ia, :] * relative_points_powers[k, :, 0] * \
-                                        relative_points_powers[l, :, 1] * relative_points_powers[
-                                            m, :, 2] * angfac
-            # for ip in range(len(points)):
-                # xyz = relative_points[ip, :]
-                # xyz = relative_points_powers[0,ip, :]
-                # primitivesc[icomp, ia, ip] = spherical_values[ia, ip] * xyz[0] ** k * xyz[1] ** l * xyz[
-                #     2] ** m * angfac
-                # primitivesc[icomp, ia, ip] = spherical_values[ia, ip] * relative_points_powers[k, ip, 0] * \
-                #                              relative_points_powers[l, ip, 1] * relative_points_powers[
-                #                                  m, ip, 2] * angfac
-                # pass
+                                        relative_points_powers[l, :, 1] * relative_points_powers[m, :, 2] * angfac
 
 
 def evaluateOrbitals(molecule, points, minocc=1.0e-10, ID=None, values=False, directory=None, orbital_set=None):

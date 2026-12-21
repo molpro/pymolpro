@@ -231,3 +231,21 @@ class TestEvaluateOrbitalSets(unittest.TestCase):
         alpha, beta = self.molecule[0], self.molecule[1]
         np.testing.assert_allclose(self.evaluate(ID='1.1', orbital_set=alpha), np.ones(3))
         np.testing.assert_allclose(self.evaluate(ID='-1.1', orbital_set=beta), 2 * np.ones(3))
+
+
+class TestCartesianShells(unittest.TestCase):
+    def test_component_counts_and_order(self):
+        from pymolpro.grid import cartesian_powers, cartesian_normfac
+        for l in range(10):
+            powers = cartesian_powers(l)
+            self.assertEqual(len(powers), (l + 1) * (l + 2) // 2)
+            self.assertEqual(len(set(powers)), len(powers))
+            self.assertTrue(all(sum(p) == l for p in powers))
+        self.assertEqual(cartesian_powers(2), ((2, 0, 0), (0, 2, 0), (0, 0, 2), (1, 1, 0), (1, 0, 1), (0, 1, 1)))
+        self.assertEqual(cartesian_powers(6)[:3], ((6, 0, 0), (5, 1, 0), (5, 0, 1)))
+
+    def test_normfac(self):
+        from pymolpro.grid import cartesian_normfac
+        self.assertEqual(cartesian_normfac((4, 0, 0)), 105)
+        self.assertEqual(cartesian_normfac((2, 1, 1)), 3)
+        self.assertEqual(cartesian_normfac((9, 0, 0)), 34459425)
