@@ -8,3 +8,5 @@ __pycache__/
 /build/
 .DS_Store
 *.egg-info/
+test.molpro/
+pymolpro/_version.py
