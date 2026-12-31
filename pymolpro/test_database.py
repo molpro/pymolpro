@@ -80,6 +80,48 @@ F          0.0000000000        0.0000000000        3.6683721829"""
         self.assertEqual(str(e_info.value),
                          'Cannot resolve "junk" as a library key, library file name, or library-defining json string')
 
+    def test_clean(self):
+        """
+        2026-12-31 Joy Ziteng https://github.com/molpro/pymolpro
+        "Make a Database.clean() function": https://github.com/molpro/pymolpro/issues/164
+        Database.clean() was added in 398eed61 but never had a test of its own —
+        the existing coverage only exercised the `clean=True` flag of
+        database.run(). This test drives Database.clean() directly, without
+        needing a Molpro backend: the projects are placed in the public
+        `projects` dictionary, each carries two run bundles, and the assertion
+        is that the kept-run-directories count reaches every contained project.
+        """
+        import tempfile
+        import pysjef
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database()
+            for name in ('H2', 'HF'):
+                project = pysjef.project.Project(name + '.molpro', location=tmp, suffix='molpro')
+                project.run_directory_new()
+                project.run_directory_new()
+                db.projects[name] = project
+            self.assertEqual(len(db.projects), 2)
+
+            db.clean(keep_run_directories=0)
+            for name in ('H2', 'HF'):
+                project = db.projects[name]
+                run_dir = os.path.join(project.filename(), 'run')
+                self.assertTrue(os.path.isdir(run_dir))
+                self.assertEqual(len(os.listdir(run_dir)), 0,
+                                 msg=name + ' kept run directories after clean(0)')
+
+            # and the count is honoured per project, not just zeroed once.
+            # Note: after a clean, the pysjef Project objects re-bind to the
+            # kept bundle, so the bundle paths are captured beforehand.
+            bundle_paths = {name: db.projects[name].filename() for name in ('H2', 'HF')}
+            for name in ('H2', 'HF'):
+                db.projects[name].run_directory_new()
+            db.clean(keep_run_directories=1)
+            for name, bundle in bundle_paths.items():
+                run_dir = os.path.join(bundle, 'run')
+                self.assertEqual(len(os.listdir(run_dir)), 1,
+                                 msg=name + ' did not keep exactly one run directory')
+
     def test_run_database(self):
         if pymolpro.Project('test').local_molpro_root:
             db = database.load('sample')
