@@ -21,6 +21,10 @@ classifiers = [
 ]
 dependencies = ["numpy", "pysjef>=1.45.36", "scipy>=1.9.3", "chemcoord", "lxml", "pandas<3", "legacy-quadpy==0.16.10", "ase>=3.23.0", "jsonschema>=4.0.0", "jinja2", "regex", ]
 
+[project.optional-dependencies]
+docs = ["ipython", "nbsphinx", "sphinx", "sphinx-jsonschema", "sphinx-rtd-theme>=1.0.0", ]
+test = ["flake8", "pytest", ]
+
 [project.urls]
 Homepage = "https://github.com/molpro/pymolpro"
 Issues = "https://github.com/molpro/pymolpro/issues"
