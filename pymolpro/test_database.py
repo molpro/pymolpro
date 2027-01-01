@@ -6,6 +6,7 @@ from pymolpro import database
 from pymolpro.database import Database
 import os
 import shutil
+import tempfile
 
 
 class TestDatabase(unittest.TestCase):
@@ -79,6 +80,29 @@ F          0.0000000000        0.0000000000        3.6683721829"""
         self.assertTrue(isinstance(e_info.value, ValueError))
         self.assertEqual(str(e_info.value),
                          'Cannot resolve "junk" as a library key, library file name, or library-defining json string')
+
+    def test_clean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database()
+            run_directories = {}
+            for name in ('H2', 'HF'):
+                project = pymolpro.Project(name, location=tmp, record_as_recent=False)
+                run_directories[name] = os.path.join(project.filename(), 'run')
+                for _ in range(3):
+                    project.run_directory_new()
+                db.projects[name] = project
+
+            def check_run_directories(expected):
+                for name, run_directory in run_directories.items():
+                    self.assertEqual(len(os.listdir(run_directory)), expected, msg=name)
+
+            check_run_directories(3)
+            db.clean(keep_run_directories=2)
+            check_run_directories(2)
+            db.clean()  # keeps one by default
+            check_run_directories(1)
+            db.clean(keep_run_directories=0)
+            check_run_directories(0)
 
     def test_run_database(self):
         if pymolpro.Project('test').local_molpro_root:
