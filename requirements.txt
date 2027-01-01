@@ -1,4 +1,4 @@
-pysjef>=1.45.36
+pysjef>=1.45.42
 pytest
 regex
 lxml
